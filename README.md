@@ -12,6 +12,31 @@ A Python CLI tool to download TikTok videos without watermark using direct scrap
 
 ## Installation
 
+### macOS
+
+macOS ships with Python 3.9 (via Xcode Command Line Tools), but it has restricted pip access. Install a newer Python via Homebrew:
+
+```bash
+# Install Homebrew (if not installed)
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+
+# Install Python 3.12
+brew install python@3.12
+
+# Clone and set up the project
+git clone <repo-url>
+cd tiktok-video-downloader
+
+# Create and activate virtual environment
+python3.12 -m venv .venv
+source .venv/bin/activate
+
+# Install the package
+pip install -e .
+```
+
+### Linux / Windows
+
 ```bash
 # Create and activate virtual environment
 python3 -m venv .venv
