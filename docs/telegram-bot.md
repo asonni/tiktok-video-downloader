@@ -13,6 +13,8 @@ TikTok only shows some videos in certain countries, and it goes by where the bot
 
 Only one of them can receive messages at a time. The one you set up last takes over.
 
+They can also work together: see [Let the copies help each other](#let-the-copies-help-each-other).
+
 ## Run it on your Mac
 
 1. In Telegram, message **@BotFather**, send `/newbot`, and copy the token.
@@ -94,6 +96,31 @@ links are going to tikwm.com instead.
   pauses all your free services until the next month unless a card is on file.
 - Its rules forbid copyright violations and bypassing access restrictions, and it can pause
   free services with unusually heavy traffic.
+
+### Let the copies help each other
+
+One hosted copy receives every link. When it can't get a video, it asks the others in turn:
+
+1. **Another hosted copy,** such as one in a different region. On the copy that receives the
+   links, add the setting `FALLBACK_URL` with the other copy's address, such as
+   `https://your-other-bot.onrender.com`.
+2. **Your Mac.** Give it the address of the copy that receives the links:
+
+   ```bash
+   .venv/bin/python -m bot.mac install --helper-for https://your-bot-address.onrender.com
+   ```
+
+Use either one or both. The copy that gets the video sends it straight to the chat. All copies
+must use the same bot token, which is also how they recognise each other.
+
+Good to know:
+
+- If the Mac is off, the bot carries on without it.
+- A sleeping hosted copy needs about a minute to wake up, so its turn can take that long.
+- The Mac checks in all the time, which keeps the hosted copy awake. That uses up to 744 of the
+  750 free hours Render gives each workspace a month. A second copy uses some too whenever it
+  wakes up. If they run out, Render pauses all your free services until the next month.
+- Photo posts and videos over 50 MB aren't passed on, because no copy can send them.
 
 ### Other hosts
 

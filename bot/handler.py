@@ -3,9 +3,10 @@ from collections import OrderedDict
 from contextlib import contextmanager
 from tempfile import TemporaryDirectory
 from threading import Event, Lock, Thread
-from typing import Callable
+from typing import Callable, Sequence
 
 from downloader.scraper import (
+    FinalError,
     InvalidLinkError,
     PhotoPostError,
     RegionLockedError,
@@ -18,12 +19,14 @@ from downloader.scraper import (
 from downloader.utils import find_tiktok_url
 
 from .config import Settings
+from .fallback import Job
 from .telegram import TelegramClient, TelegramError, TelegramTimeout
 
 logger = logging.getLogger(__name__)
 
 MAX_VIDEO_BYTES = 49_000_000  # Telegram's limit is 50 MB, including the rest of the request.
-DOWNLOAD_SECONDS = 40
+DOWNLOAD_SECONDS = 40  # Telegram repeats a message that isn't answered in about a minute.
+HELPER_DOWNLOAD_SECONDS = 120  # It isn't waiting for a helping copy.
 CAPTION_UNITS = 1024  # Telegram counts UTF-16 units, so an emoji is two.
 REMEMBERED_UPDATES = 1000
 
@@ -66,10 +69,12 @@ class Bot:
         settings: Settings,
         telegram: TelegramClient,
         make_scraper: Callable[[], TikTokScraper] = lambda: TikTokScraper(timeout=10),
+        helpers: Sequence = (),
     ):
         self._settings = settings
         self._telegram = telegram
         self._make_scraper = make_scraper
+        self._helpers = helpers  # Asked in this order when a download fails.
         self._seen = OrderedDict()
         self._seen_lock = Lock()
 
@@ -102,31 +107,60 @@ class Bot:
         if url is None:
             return HELP
 
-        with self._uploading(chat_id), TemporaryDirectory() as folder:
+        job = Job(url, chat_id, message_id)
+        with self._uploading(chat_id):
             try:
-                with self._make_scraper() as scraper:
-                    video = scraper.download(
-                        url,
-                        folder,
-                        prefer_h264=True,
-                        max_bytes=MAX_VIDEO_BYTES,
-                        time_limit=DOWNLOAD_SECONDS,
-                    )
-            except TikTokScraperError as error:
-                logger.warning("Download failed: %s", error)
-                return explain(error)
-            try:
-                self._telegram.send_video(
-                    chat_id, video.path, video.info, make_caption(video.info), message_id
-                )
+                self._deliver(job, DOWNLOAD_SECONDS)
             except TelegramTimeout as error:
                 logger.warning("Video not confirmed: %s", error)
                 return UNCONFIRMED
             except TelegramError as error:
                 logger.error("Video not sent: %s", error)
                 return UNSENT
-            logger.info("Video sent: %s", video.info.video_id)
+            except TikTokScraperError as error:
+                logger.warning("Download failed: %s", error)
+                if isinstance(error, FinalError) or not self._ask_helpers(job):
+                    return explain(error)
         return None
+
+    def try_to_deliver(self, job: Job) -> bool:
+        """Send a video for another copy of the bot, which deals with any failure."""
+        try:
+            self._deliver(job, HELPER_DOWNLOAD_SECONDS)
+        except TelegramTimeout as error:
+            logger.warning("Video not confirmed: %s", error)  # It probably arrives.
+        except (TikTokScraperError, TelegramError) as error:
+            logger.warning("Couldn't help: %s", error)
+            return False
+        except Exception:
+            logger.exception("Unexpected error")
+            return False
+        return True
+
+    def _deliver(self, job: Job, time_limit: float) -> None:
+        with TemporaryDirectory() as folder:
+            with self._make_scraper() as scraper:
+                video = scraper.download(
+                    job.url,
+                    folder,
+                    prefer_h264=True,
+                    max_bytes=MAX_VIDEO_BYTES,
+                    time_limit=time_limit,
+                )
+            self._telegram.send_video(
+                job.chat_id, video.path, video.info, make_caption(video.info), job.message_id
+            )
+        logger.info("Video sent: %s", video.info.video_id)
+
+    def _ask_helpers(self, job: Job) -> bool:
+        for helper in self._helpers:
+            try:
+                if helper.deliver(job):
+                    logger.info("Another copy sent the video")
+                    return True
+            except Exception:
+                logger.exception("Unexpected error while asking for help")
+        return False
 
     def _is_repeat(self, update_id) -> bool:
         with self._seen_lock:

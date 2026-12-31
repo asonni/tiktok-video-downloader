@@ -1,6 +1,7 @@
 """Runs the bot on a Mac, starting at login. The token is kept in the Keychain.
 
-    python -m bot.mac install --allow 123456789
+    python -m bot.mac install --allow 123456789                 the Mac is the bot
+    python -m bot.mac install --helper-for https://bot.example  the Mac helps a hosted copy
     python -m bot.mac uninstall
 """
 
@@ -15,7 +16,10 @@ import time
 from getpass import getpass
 from pathlib import Path
 
+import httpx
+
 from .config import Settings, SettingsError
+from .fallback import HelpLine, WrongTokenError, help_out
 from .handler import Bot
 from .polling import poll
 from .telegram import TelegramClient, TelegramError
@@ -65,13 +69,13 @@ def read_token(run=subprocess.run) -> str:
 # --- Login item --------------------------------------------------------------
 
 
-def login_item(python: str, project: Path, allowed_user_ids: str) -> bytes:
+def login_item(python: str, project: Path, settings: dict) -> bytes:
     return plistlib.dumps(
         {
             "Label": NAME,
             "ProgramArguments": [python, "-m", "bot.mac", "run"],
             "WorkingDirectory": str(project),
-            "EnvironmentVariables": {"ALLOWED_USER_IDS": allowed_user_ids},
+            "EnvironmentVariables": settings,
             "RunAtLoad": True,
             "KeepAlive": {"SuccessfulExit": False},
             "ThrottleInterval": 30,
@@ -100,19 +104,35 @@ def _start() -> None:
 # --- Commands ----------------------------------------------------------------
 
 
-def install(allowed_user_ids: str) -> None:
+def install(options: dict) -> None:
     token = getpass("Bot token (hidden while typing): ").strip()
-    settings = Settings.from_env(
-        {"TELEGRAM_BOT_TOKEN": token, "ALLOWED_USER_IDS": allowed_user_ids}
-    )
-    save_token(settings.token)
+    settings = Settings.from_env({**options, "TELEGRAM_BOT_TOKEN": token})
+    helper_for = options.get("HELPER_FOR")
+    if helper_for:
+        check_help_line(HelpLine(helper_for, settings.handover_secret))
     name = TelegramClient(settings.token).username()
+    save_token(settings.token)
 
     _stop()
     LOGIN_ITEM.parent.mkdir(parents=True, exist_ok=True)
-    LOGIN_ITEM.write_bytes(login_item(sys.executable, PROJECT, allowed_user_ids))
+    LOGIN_ITEM.write_bytes(login_item(sys.executable, PROJECT, options))
     _start()
-    print(f"Running. @{name} now answers from this Mac, and starts when you log in.\nLog: {LOG}")
+    if helper_for:
+        print(f"Running. This Mac now helps {helper_for} with videos it can't get for @{name}.")
+    else:
+        print(f"Running. @{name} now answers from this Mac.")
+    print(f"It starts when you log in.\nLog: {LOG}")
+
+
+def check_help_line(line: HelpLine) -> None:
+    if not line.address.startswith("https://"):
+        raise SetupError("The address must start with https://")
+    try:
+        line.next(wait=0)
+    except WrongTokenError:
+        raise SetupError(f"{line.address} uses a different bot token") from None
+    except (httpx.HTTPError, ValueError, KeyError) as error:
+        raise SetupError(f"Can't reach {line.address} ({type(error).__name__})") from None
 
 
 def uninstall() -> None:
@@ -128,20 +148,30 @@ def run() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s: %(message)s")
     settings = Settings.from_env({**os.environ, "TELEGRAM_BOT_TOKEN": read_token()})
     telegram = TelegramClient(settings.token)
-    poll(Bot(settings, telegram), telegram)
+    bot = Bot(settings, telegram)
+    helper_for = os.environ.get("HELPER_FOR")
+    if helper_for:
+        help_out(bot, HelpLine(helper_for, settings.handover_secret))
+    else:
+        poll(bot, telegram)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the Telegram bot on this Mac.")
     commands = parser.add_subparsers(dest="command", required=True)
     setup = commands.add_parser("install", help="start the bot now and at every login")
-    setup.add_argument("--allow", required=True, metavar="IDS", help="Telegram user IDs, separated by commas")
+    role = setup.add_mutually_exclusive_group(required=True)
+    role.add_argument("--allow", metavar="IDS", help="be the bot, for these Telegram user IDs")
+    role.add_argument("--helper-for", metavar="ADDRESS", help="help the copy of the bot at this address")
     commands.add_parser("uninstall", help="stop the bot and remove it")
     commands.add_parser("run", help="run the bot in this window")
     options = parser.parse_args()
     try:
         if options.command == "install":
-            install(options.allow)
+            if options.helper_for:
+                install({"HELPER_FOR": options.helper_for.rstrip("/")})
+            else:
+                install({"ALLOWED_USER_IDS": options.allow})
         elif options.command == "uninstall":
             uninstall()
         else:

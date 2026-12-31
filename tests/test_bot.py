@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from bot import set_webhook
 from bot.app import app_from_environment, create_app
 from bot.config import Settings, SettingsError
+from bot.fallback import WaitingRoom
 from bot.handler import MAX_VIDEO_BYTES, Bot, make_caption
 from bot.telegram import TelegramClient, TelegramError
 from downloader.scraper import TikTokScraper, TimeLimitError, VideoInfo
@@ -311,7 +312,7 @@ HEADER = "X-Telegram-Bot-Api-Secret-Token"
 
 
 def test_webhook_accepts_telegram(make_bot, server):
-    web = TestClient(create_app(SETTINGS, make_bot()))
+    web = TestClient(create_app(SETTINGS, make_bot(), WaitingRoom()))
     answer = web.post("/webhook", json=message(), headers={HEADER: SETTINGS.webhook_secret})
     assert answer.status_code == 200
     assert len(server.sent("sendVideo")) == 1
@@ -319,13 +320,13 @@ def test_webhook_accepts_telegram(make_bot, server):
 
 @pytest.mark.parametrize("headers", [{}, {HEADER: "wrong"}, {HEADER: "é".encode()}, {HEADER: TOKEN}])
 def test_webhook_refuses_anyone_else(make_bot, server, headers):
-    web = TestClient(create_app(SETTINGS, make_bot()))
+    web = TestClient(create_app(SETTINGS, make_bot(), WaitingRoom()))
     assert web.post("/webhook", json=message(), headers=headers).status_code == 403
     assert server.calls == []
 
 
 def test_webhook_is_closed_until_configured():
-    web = TestClient(create_app(None, None))
+    web = TestClient(create_app(None, None, None))
     assert web.get("/").json() == {"status": "not configured"}
     assert web.post("/webhook", json=message()).status_code == 503
 
@@ -338,7 +339,7 @@ def test_app_configures_itself_from_the_environment(monkeypatch):
 
 
 def test_home_page_reports_ready(make_bot):
-    web = TestClient(create_app(SETTINGS, make_bot()))
+    web = TestClient(create_app(SETTINGS, make_bot(), WaitingRoom()))
     assert web.get("/").json() == {"status": "ok"}
     assert web.get("/docs").status_code == 404
 

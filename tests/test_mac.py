@@ -1,9 +1,11 @@
 import plistlib
 from subprocess import CompletedProcess
 
+import httpx
 import pytest
 
 from bot import mac
+from bot.fallback import HelpLine
 
 TOKEN = "123456:test_token-abcdefghijklmnopqrstuvwxyz"
 
@@ -56,10 +58,25 @@ def test_missing_token_is_explained():
 
 
 def test_login_item_starts_the_bot_and_holds_no_secret(tmp_path):
-    item = plistlib.loads(mac.login_item("/project/.venv/bin/python", tmp_path, "42,43"))
+    item = plistlib.loads(mac.login_item("/project/.venv/bin/python", tmp_path, {"ALLOWED_USER_IDS": "42,43"}))
     assert item["ProgramArguments"] == ["/project/.venv/bin/python", "-m", "bot.mac", "run"]
     assert item["WorkingDirectory"] == str(tmp_path)
     assert item["EnvironmentVariables"] == {"ALLOWED_USER_IDS": "42,43"}
     assert item["RunAtLoad"] is True
     # Restart after a crash, but not after the bot decides to stop.
     assert item["KeepAlive"] == {"SuccessfulExit": False}
+
+
+def test_helper_setup_refuses_an_unprotected_address():
+    with pytest.raises(mac.SetupError, match="https"):
+        mac.check_help_line(HelpLine("http://bot.example", "secret"))
+
+
+@pytest.mark.parametrize(
+    ("answer", "problem"),
+    [(httpx.Response(403), "different bot token"), (httpx.Response(404), "Can't reach")],
+)
+def test_helper_setup_explains_connection_problems(answer, problem):
+    client = httpx.Client(transport=httpx.MockTransport(lambda request: answer))
+    with pytest.raises(mac.SetupError, match=problem):
+        mac.check_help_line(HelpLine("https://bot.example", "secret", client))

@@ -142,11 +142,21 @@ Connect Telegram to it. Use the exact address Render shows, because a similar on
 .venv/bin/python -m bot.set_webhook https://your-bot-address.onrender.com
 ```
 
+### Let them work together
+
+The hosted bot can pass videos it can't get to your Mac, which sends them for it. Use the address of the bot on Render:
+
+```bash
+.venv/bin/python -m bot.mac install --helper-for https://your-bot-address.onrender.com
+```
+
+It can also ask a second hosted copy first. [The guide](docs/telegram-bot.md#let-the-copies-help-each-other) explains how, and what it uses of Render's free hours.
+
 ### Switch between them
 
 Only one place can receive messages at a time, and the last one you set up takes over.
 
-- **To your Mac:** run the `bot.mac install` command.
+- **To your Mac:** run the `bot.mac install --allow` command.
 - **To Render:** run the `bot.set_webhook` command, then `bot.mac uninstall`. Otherwise the Mac takes over again at your next login. Links still waiting for an answer are dropped, so send new ones after switching.
 
 TikTok only shows some videos in certain countries, judged by where the bot runs. If a video fails on Render but opens for you, running the bot on your Mac, or using `tiktok-dl` there, usually works.
@@ -185,6 +195,7 @@ tiktok-video-downloader/
 │   ├── app.py              # Web app that receives Telegram's messages
 │   ├── handler.py          # Who may use the bot and what it replies
 │   ├── telegram.py         # Calls to Telegram
+│   ├── fallback.py         # Lets one copy of the bot ask another for help
 │   ├── polling.py          # Collects messages without a public address
 │   ├── mac.py              # Runs the bot on a Mac
 │   ├── config.py           # Settings

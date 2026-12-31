@@ -13,6 +13,7 @@ class SettingsError(Exception):
 class Settings:
     token: str = field(repr=False)
     allowed_user_ids: frozenset
+    fallback_url: str = ""  # Another copy to ask when this one can't get a video.
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "Settings":
@@ -23,7 +24,11 @@ class Settings:
         ids = [part for part in re.split(r"[\s,]+", env.get("ALLOWED_USER_IDS", "")) if part]
         if not all(part.isdecimal() for part in ids):
             raise SettingsError("ALLOWED_USER_IDS must be numbers separated by commas")
-        return cls(token, frozenset(int(part) for part in ids))
+
+        fallback_url = env.get("FALLBACK_URL", "").strip().rstrip("/")
+        if fallback_url and not fallback_url.startswith("https://"):
+            raise SettingsError("FALLBACK_URL must start with https://")
+        return cls(token, frozenset(int(part) for part in ids), fallback_url)
 
     @property
     def webhook_secret(self) -> str:
@@ -31,4 +36,12 @@ class Settings:
 
         Derived from the token, so there is no second secret to look after.
         """
-        return hmac.new(self.token.encode(), b"tiktok-bot-webhook", hashlib.sha256).hexdigest()
+        return self._derive(b"tiktok-bot-webhook")
+
+    @property
+    def handover_secret(self) -> str:
+        """What copies of the bot send each other. They all share the token."""
+        return self._derive(b"tiktok-bot-handover")
+
+    def _derive(self, purpose: bytes) -> str:
+        return hmac.new(self.token.encode(), purpose, hashlib.sha256).hexdigest()
