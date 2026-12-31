@@ -122,11 +122,7 @@ See what it has been doing, including every video it sent:
 tail -n 20 ~/Library/Logs/tiktok-telegram-bot.log
 ```
 
-Stop the bot and remove it from the Mac, including its token:
-
-```bash
-.venv/bin/python -m bot.mac uninstall
-```
+To stop it, see [Remove the bot from your Mac](#remove-the-bot-from-your-mac).
 
 ### Run the bot on Render
 
@@ -144,13 +140,37 @@ Connect Telegram to it. Use the exact address Render shows, because a similar on
 
 ### Let them work together
 
-The hosted bot can pass videos it can't get to your Mac, which sends them for it. Use the address of the bot on Render:
+One hosted bot receives every link. When it can't get a video, it asks the others in this order, and the one that gets the video sends it to the chat:
 
-```bash
-.venv/bin/python -m bot.mac install --helper-for https://your-bot-address.onrender.com
-```
+1. **The main bot on Render** tries first.
+2. **A second bot on Render,** in another region, tries next.
+3. **Your Mac** tries last. It can get videos that TikTok only shows in your country.
 
-It can also ask a second hosted copy first. [The guide](docs/telegram-bot.md#let-the-copies-help-each-other) explains how, and what it uses of Render's free hours.
+Steps 2 and 3 are both optional. All of them must use the same bot token.
+
+To set it up:
+
+1. Deploy the main bot and connect Telegram to it, as described above.
+2. Deploy a second copy in another region, with the same `TELEGRAM_BOT_TOKEN` and `ALLOWED_USER_IDS`. Don't run `bot.set_webhook` for this one.
+3. In Render, open the **main** bot, go to **Environment**, add this setting, and save:
+
+   | Key | Value |
+   |---|---|
+   | `FALLBACK_URL` | `https://your-second-bot-address.onrender.com` |
+
+4. On your Mac, start the helper with the address of the **main** bot:
+
+   ```bash
+   .venv/bin/python -m bot.mac install --helper-for https://your-bot-address.onrender.com
+   ```
+
+5. Send the bot a video that only opens in your country, then look at the Mac's log. It should say `Video sent`:
+
+   ```bash
+   tail -n 20 ~/Library/Logs/tiktok-telegram-bot.log
+   ```
+
+If the Mac is off, the main bot carries on without it. The connected Mac keeps the main bot awake, which uses most of Render's 750 free hours a month. [The guide](docs/telegram-bot.md#let-the-copies-help-each-other) has the details.
 
 ### Switch between them
 
@@ -160,6 +180,47 @@ Only one place can receive messages at a time, and the last one you set up takes
 - **To Render:** run the `bot.set_webhook` command, then `bot.mac uninstall`. Otherwise the Mac takes over again at your next login. Links still waiting for an answer are dropped, so send new ones after switching.
 
 TikTok only shows some videos in certain countries, judged by where the bot runs. If a video fails on Render but opens for you, running the bot on your Mac, or using `tiktok-dl` there, usually works.
+
+### Remove the bot from your Mac
+
+This stops the bot, keeps it from starting at login, and deletes its token from your Keychain. It works the same whether the Mac was the main bot or a helper:
+
+```bash
+.venv/bin/python -m bot.mac uninstall
+```
+
+What happens next depends on what the Mac was doing:
+
+- **It was a helper:** the bot on Render keeps working. Only videos that needed your Mac will fail.
+- **It was the main bot:** nothing answers any more. To use the bot on Render instead, run the `bot.set_webhook` command.
+
+Check that it's gone. This should say `Could not find service`:
+
+```bash
+launchctl print gui/$(id -u)/tiktok-telegram-bot
+```
+
+The log stays behind. Delete it if you don't need it:
+
+```bash
+rm ~/Library/Logs/tiktok-telegram-bot.log
+```
+
+`tiktok-dl` still works after this. To start the bot on the Mac again, run its `install` command.
+
+If you've already deleted the project folder, remove the bot by hand with these three commands:
+
+```bash
+launchctl bootout gui/$(id -u)/tiktok-telegram-bot
+```
+
+```bash
+rm ~/Library/LaunchAgents/tiktok-telegram-bot.plist
+```
+
+```bash
+security delete-generic-password -a bot -s tiktok-telegram-bot
+```
 
 ## Options
 
