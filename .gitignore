@@ -29,6 +29,12 @@ htmlcov/
 
 # Downloads
 downloads/
+*.mp4
+
+# Secrets and hosting
+.env
+.env.*
+.vercel/
 
 # OS
 .DS_Store

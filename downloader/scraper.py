@@ -1,40 +1,75 @@
-import json
+"""Download TikTok videos without a watermark.
+
+yt-dlp reads the video directly from TikTok. If that fails, the tikwm.com
+service is used as a backup.
+"""
+
+import logging
 import re
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import monotonic
 from typing import Callable, Optional, Union
+from urllib.parse import urljoin, urlsplit
 
 import httpx
-from rich.progress import Progress, BarColumn, DownloadColumn, TransferSpeedColumn
+import yt_dlp
 
 from .utils import (
-    is_valid_tiktok_url,
     extract_video_id,
-    sanitize_filename,
+    find_tiktok_url,
     get_output_path,
+    is_photo_url,
+    sanitize_filename,
 )
 
+logger = logging.getLogger(__name__)
 
-HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
-    "Accept-Language": "en-US,en;q=0.9",
-    "Accept-Encoding": "gzip, deflate, br",
-    "Cache-Control": "no-cache",
-    "Sec-Ch-Ua": '"Not_A Brand";v="8", "Chromium";v="120", "Google Chrome";v="120"',
-    "Sec-Ch-Ua-Mobile": "?0",
-    "Sec-Ch-Ua-Platform": '"macOS"',
-    "Sec-Fetch-Dest": "document",
-    "Sec-Fetch-Mode": "navigate",
-    "Sec-Fetch-Site": "none",
-    "Sec-Fetch-User": "?1",
-    "Upgrade-Insecure-Requests": "1",
-    "Referer": "https://www.tiktok.com/",
-    "Connection": "keep-alive",
-}
+BACKUP_API = "https://www.tikwm.com/api/"
+BACKUP_SECONDS = 20  # It often needs more than ten seconds to answer.
+USER_AGENT = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
+)
+MAX_REDIRECTS = 5
+# Leave the backup some time when TikTok itself is slow.
+DIRECT_SHARE_OF_TIME = 0.6
+DIRECT_ATTEMPTS = 3
+UNPLAYABLE_CODEC = "bytevc2"  # TikTok's own format. Only its app can play it.
+
+ProgressCallback = Callable[[int, Optional[int]], None]
 
 
-@dataclass
+class TikTokScraperError(Exception):
+    """The video could not be downloaded."""
+
+
+class TimeLimitError(TikTokScraperError):
+    def __init__(self):
+        super().__init__("The download took too long")
+
+
+class FinalError(TikTokScraperError):
+    """A problem with the post itself, so trying another method won't help."""
+
+
+class InvalidLinkError(FinalError):
+    pass
+
+
+class PhotoPostError(FinalError):
+    def __init__(self):
+        super().__init__("This is a photo post, not a video")
+
+
+class VideoTooLargeError(FinalError):
+    def __init__(self):
+        super().__init__("The video is larger than the size limit")
+
+
+@dataclass(frozen=True)
 class VideoInfo:
     video_id: str
     author: str
@@ -45,17 +80,99 @@ class VideoInfo:
     height: int
 
 
-class TikTokScraperError(Exception):
-    pass
+@dataclass(frozen=True)
+class DownloadedVideo:
+    path: Path
+    info: VideoInfo
+
+
+class BadFileError(TikTokScraperError):
+    """The file isn't a video. Another version of the same video may be fine."""
+
+    def __init__(self):
+        super().__init__("The file received isn't a video")
+
+
+def _check_is_video(path: Path) -> None:
+    """Some TikTok servers answer with success and a 20-byte stub."""
+    with open(path, "rb") as file:
+        if file.read(8)[4:] != b"ftyp":  # How every MP4 file starts.
+            raise BadFileError()
+
+
+class _Deadline:
+    def __init__(self, seconds: Optional[float]):
+        self._ends_at = None if seconds is None else monotonic() + seconds
+
+    def check(self) -> None:
+        if self._ends_at is not None and monotonic() > self._ends_at:
+            raise TimeLimitError()
+
+
+class _SilentLogger:
+    """yt-dlp prints errors by default. They are raised as exceptions as well."""
+
+    def debug(self, message):
+        pass
+
+    info = warning = error = debug
+
+
+def _format_picker(prefer_h264: bool, max_bytes: Optional[int], tried: Optional[set] = None):
+    """Build the function yt-dlp calls to choose between a video's versions.
+
+    Each choice is added to tried, and versions already in it are skipped.
+    """
+    tried = set() if tried is None else tried
+
+    def size(fmt):
+        return fmt.get("filesize") or fmt.get("filesize_approx")
+
+    def quality(fmt):
+        # yt-dlp ranks newer codecs first, even when they are compressed far harder.
+        return (fmt.get("width") or 0) * (fmt.get("height") or 0), fmt.get("tbr") or 0
+
+    def pick(context):
+        videos = [
+            f
+            for f in context["formats"]  # Sorted from worst to best.
+            if f.get("vcodec") not in ("none", UNPLAYABLE_CODEC) and f.get("acodec") != "none"
+        ]
+        if not videos:
+            raise PhotoPostError()
+
+        clean = [f for f in videos if "watermarked" not in (f.get("format_note") or "")]
+        if not clean:
+            raise TikTokScraperError("Only a watermarked version is available")
+
+        if max_bytes:
+            clean = [f for f in clean if (size(f) or 0) <= max_bytes]
+            if not clean:
+                raise VideoTooLargeError()
+        clean = [f for f in clean if f.get("format_id") not in tried]
+        if not clean:
+            raise BadFileError()
+        if prefer_h264:
+            clean = [f for f in clean if (f.get("vcodec") or "").startswith(("h264", "avc"))] or clean
+        if max_bytes:
+            clean = [f for f in clean if size(f)] or clean
+        best = max(reversed(clean), key=quality)  # On a tie, yt-dlp's favourite.
+        tried.add(best.get("format_id"))
+        yield best
+
+    return pick
 
 
 class TikTokScraper:
-    def __init__(self, timeout: float = 30.0):
-        self.client = httpx.Client(
-            headers=HEADERS,
-            follow_redirects=True,
-            timeout=timeout,
-        )
+    def __init__(
+        self,
+        timeout: float = 30.0,
+        client: Optional[httpx.Client] = None,
+        ydl_class=yt_dlp.YoutubeDL,
+    ):
+        self.timeout = timeout
+        self.client = client or httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=timeout)
+        self._ydl_class = ydl_class
 
     def close(self):
         self.client.close()
@@ -66,249 +183,263 @@ class TikTokScraper:
     def __exit__(self, *args):
         self.close()
 
-    def resolve_url(self, url: str) -> str:
-        if not is_valid_tiktok_url(url):
-            raise TikTokScraperError(f"Invalid TikTok URL: {url}")
+    # --- Public API ------------------------------------------------------
 
-        response = self.client.head(url)
-        return str(response.url)
+    def resolve_url(self, text: str) -> str:
+        """Find the TikTok link in the text and return the full video link."""
+        url = find_tiktok_url(text)
+        if url is None:
+            raise InvalidLinkError("No TikTok video link found")
+        if extract_video_id(url) is None:
+            url = self._follow_short_link(url)
+        if is_photo_url(url):
+            raise PhotoPostError()
 
-    def _fetch_via_api(self, video_id: str) -> VideoInfo:
-        api_url = f"https://www.tiktok.com/api/item/detail/?itemId={video_id}"
-        response = self.client.get(api_url)
-        
-        if response.status_code != 200:
-            raise TikTokScraperError(f"API request failed: HTTP {response.status_code}")
-        
-        try:
-            data = response.json()
-            if "itemInfo" in data and "itemStruct" in data["itemInfo"]:
-                return self._extract_from_item_struct(data["itemInfo"]["itemStruct"], video_id)
-            raise TikTokScraperError("API response missing video data")
-        except (json.JSONDecodeError, KeyError) as e:
-            raise TikTokScraperError(f"Failed to parse API response: {e}")
-
-    def _fetch_via_third_party_api(self, url: str) -> VideoInfo:
-        api_url = "https://www.tikwm.com/api/"
-        data = {"url": url, "hd": 1}
-        headers = {
-            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
-            "Content-Type": "application/x-www-form-urlencoded",
-            "Referer": "https://www.tikwm.com/",
-            "Accept-Encoding": "gzip, deflate",
-        }
-        
-        response = self.client.post(api_url, data=data, headers=headers)
-        
-        if response.status_code != 200:
-            raise TikTokScraperError(f"Third-party API failed: HTTP {response.status_code}")
-        
-        try:
-            response_text = response.text
-            result = json.loads(response_text)
-            if result.get("code") != 0:
-                raise TikTokScraperError(f"Third-party API error: {result.get('msg', 'Unknown error')}")
-            
-            video_data = result.get("data", {})
-            if not video_data:
-                raise TikTokScraperError("Third-party API returned no data")
-            
-            video_url = video_data.get("hdplay") or video_data.get("play")
-            if not video_url:
-                raise TikTokScraperError("Third-party API missing video URL")
-            
-            return VideoInfo(
-                video_id=video_data.get("id", "unknown"),
-                author=video_data.get("author", {}).get("nickname", "unknown"),
-                description=video_data.get("title", ""),
-                video_url=video_url,
-                duration=video_data.get("duration", 0),
-                width=video_data.get("width", 0),
-                height=video_data.get("height", 0),
-            )
-        except (json.JSONDecodeError, KeyError, AttributeError) as e:
-            raise TikTokScraperError(f"Failed to parse third-party API response: {e}")
-
-    def _extract_json_data(self, html: str) -> dict:
-        patterns = [
-            r'<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>(.*?)</script>',
-            r'<script id="SIGI_STATE"[^>]*>(.*?)</script>',
-            r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>',
-        ]
-
-        for pattern in patterns:
-            match = re.search(pattern, html, re.DOTALL)
-            if match:
-                try:
-                    return json.loads(match.group(1))
-                except json.JSONDecodeError:
-                    continue
-
-        raise TikTokScraperError("Could not extract video data from page")
-
-    def _parse_video_info(self, data: dict, video_id: str) -> VideoInfo:
-        try:
-            if "__DEFAULT_SCOPE__" in data:
-                scope = data["__DEFAULT_SCOPE__"]
-                if "webapp.video-detail" in scope:
-                    video_data = scope["webapp.video-detail"]["itemInfo"]["itemStruct"]
-                    return self._extract_from_item_struct(video_data, video_id)
-
-            if "ItemModule" in data:
-                if video_id in data["ItemModule"]:
-                    video_data = data["ItemModule"][video_id]
-                    return self._extract_from_item_struct(video_data, video_id)
-
-            if "props" in data and "pageProps" in data["props"]:
-                page_props = data["props"]["pageProps"]
-                if "itemInfo" in page_props:
-                    video_data = page_props["itemInfo"]["itemStruct"]
-                    return self._extract_from_item_struct(video_data, video_id)
-
-            return self._deep_search_video_info(data, video_id)
-
-        except (KeyError, TypeError) as e:
-            raise TikTokScraperError(f"Failed to parse video data: {e}")
-
-    def _deep_search_video_info(self, data: dict, video_id: str) -> VideoInfo:
-        def search(obj, depth=0):
-            if depth > 10:
-                return None
-            if isinstance(obj, dict):
-                if "video" in obj and "playAddr" in obj.get("video", {}):
-                    if str(obj.get("id", "")) == video_id or not video_id:
-                        return obj
-                for v in obj.values():
-                    result = search(v, depth + 1)
-                    if result:
-                        return result
-            elif isinstance(obj, list):
-                for item in obj:
-                    result = search(item, depth + 1)
-                    if result:
-                        return result
-            return None
-
-        result = search(data)
-        if result:
-            return self._extract_from_item_struct(result, video_id)
-        raise TikTokScraperError("Could not find video information")
-
-    def _extract_from_item_struct(self, item: dict, video_id: str) -> VideoInfo:
-        video = item.get("video", {})
-
-        play_addr = video.get("playAddr", "")
-        if not play_addr:
-            download_addr = video.get("downloadAddr", "")
-            if download_addr:
-                play_addr = download_addr
-            else:
-                bit_rate = video.get("bitrateInfo", [])
-                if bit_rate and "PlayAddr" in bit_rate[0]:
-                    url_list = bit_rate[0]["PlayAddr"].get("UrlList", [])
-                    if url_list:
-                        play_addr = url_list[0]
-
-        if not play_addr:
-            raise TikTokScraperError("Could not find video URL")
-
-        author_info = item.get("author", {})
-        author = author_info.get("nickname", "") or author_info.get("uniqueId", "unknown")
-
-        description = item.get("desc", "") or item.get("description", "")
-
-        return VideoInfo(
-            video_id=video_id or item.get("id", "unknown"),
-            author=author,
-            description=description,
-            video_url=play_addr,
-            duration=video.get("duration", 0),
-            width=video.get("width", 0),
-            height=video.get("height", 0),
-        )
+        video_id = extract_video_id(url)
+        if video_id is None:  # A short link TikTok wouldn't resolve for us.
+            return url
+        user = re.search(r"/@([\w.-]+)/", url)
+        return f"https://www.tiktok.com/@{user.group(1) if user else '_'}/video/{video_id}"
 
     def get_video_info(self, url: str) -> VideoInfo:
-        resolved_url = self.resolve_url(url)
-        video_id = extract_video_id(resolved_url)
-        
-        if video_id:
-            try:
-                return self._fetch_via_api(video_id)
-            except TikTokScraperError:
-                pass
-
-        try:
-            response = self.client.get(resolved_url)
-            if response.status_code == 200:
-                data = self._extract_json_data(response.text)
-                return self._parse_video_info(data, video_id or "")
-        except TikTokScraperError:
-            pass
-        
-        try:
-            return self._fetch_via_third_party_api(url)
-        except TikTokScraperError as e:
-            raise TikTokScraperError(f"All extraction methods failed. Last error: {e}")
+        url = self.resolve_url(url)
+        return self._first_that_works(
+            lambda: self._run_ytdlp(url, {"format": _format_picker(False, None)}, download=False),
+            lambda: self._backup_info(self._ask_backup(url)),
+        )
 
     def download(
         self,
-        video_info: VideoInfo,
+        url: str,
         output_dir: Union[str, Path] = ".",
         filename: Optional[str] = None,
-        progress_callback: Optional[Callable[[int], None]] = None,
-    ) -> Path:
-        if filename is None:
-            name = sanitize_filename(video_info.description) if video_info.description else f"tiktok_{video_info.video_id}"
-            filename = f"{name}.mp4"
+        *,
+        prefer_h264: bool = False,
+        max_bytes: Optional[int] = None,
+        time_limit: Optional[float] = None,
+        on_progress: Optional[ProgressCallback] = None,
+    ) -> DownloadedVideo:
+        """Download the video, returning where it was saved and its details.
 
-        output_path = get_output_path(output_dir, filename)
+        prefer_h264 trades resolution for a format that plays on more devices.
+        """
+        deadline = _Deadline(time_limit)
+        direct_deadline = _Deadline(time_limit and time_limit * DIRECT_SHARE_OF_TIME)
+        url = self.resolve_url(url)
 
-        with self.client.stream("GET", video_info.video_url) as response:
-            if response.status_code != 200:
-                raise TikTokScraperError(f"Failed to download video: HTTP {response.status_code}")
+        # Not inside output_dir, because yt-dlp gives "%" and "$" in paths a meaning.
+        with TemporaryDirectory(prefix="tiktok-") as folder:
+            part = Path(folder) / "video.mp4"
+            info = self._first_that_works(
+                lambda: self._download_direct(
+                    url, part, prefer_h264, max_bytes, direct_deadline, on_progress
+                ),
+                lambda: self._download_backup(
+                    url, part, prefer_h264, max_bytes, deadline, on_progress
+                ),
+                deadline,
+            )
+            final = self._final_path(output_dir, filename, info)
+            shutil.move(part, final)
+        return DownloadedVideo(final, info)
 
-            total = int(response.headers.get("content-length", 0))
+    # --- Shared steps ----------------------------------------------------
 
-            with open(output_path, "wb") as f:
-                downloaded = 0
-                for chunk in response.iter_bytes(chunk_size=8192):
-                    f.write(chunk)
-                    downloaded += len(chunk)
-                    if progress_callback:
-                        progress_callback(len(chunk))
+    def _follow_short_link(self, short_url: str) -> str:
+        url = short_url
+        for _ in range(MAX_REDIRECTS):
+            try:
+                response = self.client.head(url, follow_redirects=False)
+            except httpx.HTTPError:
+                return short_url
+            if response.status_code >= 400:
+                return short_url
+            if not response.has_redirect_location:
+                break
+            url = urljoin(url, response.headers["location"])
+            host = urlsplit(url).hostname or ""
+            if host != "tiktok.com" and not host.endswith(".tiktok.com"):
+                break
+            if extract_video_id(url):
+                return url
+        raise InvalidLinkError("This link has expired or doesn't lead to a video")
 
-        return output_path
+    @staticmethod
+    def _first_that_works(direct, backup, deadline: Optional[_Deadline] = None):
+        try:
+            return direct()
+        except PhotoPostError as error:
+            # Some ordinary videos are offered to us as audio only, so make sure.
+            direct_error = error
+        except FinalError:
+            raise
+        except TikTokScraperError as error:
+            direct_error = error
 
-    def download_with_progress(
-        self,
-        video_info: VideoInfo,
-        output_dir: Union[str, Path] = ".",
-        filename: Optional[str] = None,
-    ) -> Path:
-        if filename is None:
-            name = sanitize_filename(video_info.description) if video_info.description else f"tiktok_{video_info.video_id}"
-            filename = f"{name}.mp4"
+        if deadline:
+            deadline.check()
+        logger.warning("Asking the backup service, because TikTok failed: %s", direct_error)
+        try:
+            return backup()
+        except (FinalError, TimeLimitError):
+            raise
+        except TikTokScraperError as backup_error:
+            if isinstance(direct_error, (PhotoPostError, TimeLimitError)):
+                raise direct_error from backup_error
+            raise TikTokScraperError(
+                f"TikTok: {direct_error}. Backup service: {backup_error}"
+            ) from backup_error
 
-        output_path = get_output_path(output_dir, filename)
+    @staticmethod
+    def _final_path(output_dir, filename: Optional[str], info: VideoInfo) -> Path:
+        if filename:
+            return get_output_path(output_dir, filename)
+        name = sanitize_filename(info.description or f"tiktok_{info.video_id}")
+        path = get_output_path(output_dir, f"{name}.mp4")
+        if path.exists():  # Many videos share a title such as "#fyp".
+            path = path.with_name(f"{name}_{info.video_id}.mp4")
+        return path
 
-        with self.client.stream("GET", video_info.video_url) as response:
-            if response.status_code != 200:
-                raise TikTokScraperError(f"Failed to download video: HTTP {response.status_code}")
+    # --- Directly from TikTok --------------------------------------------
 
-            total = int(response.headers.get("content-length", 0))
+    def _run_ytdlp(self, url: str, options: dict, download: bool) -> VideoInfo:
+        options = {
+            "quiet": True,
+            "noprogress": True,
+            "logger": _SilentLogger(),
+            "color": "never",
+            # Without this, a short link could lead to a whole profile or another site.
+            "allowed_extractors": ["TikTok", r"vm\.tiktok"],
+            "cachedir": False,
+            "noplaylist": True,
+            "socket_timeout": min(self.timeout, 10),
+            "retries": 1,
+            "extractor_retries": 1,
+            **options,
+        }
+        try:
+            with self._ydl_class(options) as ydl:
+                data = ydl.extract_info(url, download=download)
+        except yt_dlp.utils.YoutubeDLError as error:
+            raise TikTokScraperError(str(error).removeprefix("ERROR: ")) from error
 
-            with Progress(
-                "[progress.description]{task.description}",
-                BarColumn(),
-                "[progress.percentage]{task.percentage:>3.0f}%",
-                DownloadColumn(),
-                TransferSpeedColumn(),
-            ) as progress:
-                task = progress.add_task("Downloading", total=total)
+        return VideoInfo(
+            video_id=str(data.get("id") or "unknown"),
+            author=data.get("channel") or data.get("uploader") or "unknown",
+            description=data.get("description") or data.get("title") or "",
+            video_url=data.get("url") or "",
+            duration=int(data.get("duration") or 0),
+            width=data.get("width") or 0,
+            height=data.get("height") or 0,
+        )
 
-                with open(output_path, "wb") as f:
-                    for chunk in response.iter_bytes(chunk_size=8192):
-                        f.write(chunk)
-                        progress.update(task, advance=len(chunk))
+    def _download_direct(self, url, path, prefer_h264, max_bytes, deadline, on_progress):
+        def on_status(status):
+            deadline.check()
+            done = status.get("downloaded_bytes") or 0
+            total = status.get("total_bytes")
+            if max_bytes and max(done, total or 0) > max_bytes:
+                raise VideoTooLargeError()
+            if on_progress and status.get("status") == "downloading":
+                on_progress(done, total)
 
-        return output_path
+        tried = set()
+        options = {
+            "format": _format_picker(prefer_h264, max_bytes, tried),
+            "outtmpl": str(path),
+            "progress_hooks": [on_status],
+            # Never build on what an earlier attempt left behind.
+            "overwrites": True,
+            "continuedl": False,
+            "nopart": True,
+        }
+        problem = None
+        for attempt in range(1, DIRECT_ATTEMPTS + 1):
+            deadline.check()
+            try:
+                info = self._run_ytdlp(url, options, download=True)
+                if not path.exists():
+                    raise TikTokScraperError("No video file was received")
+                _check_is_video(path)
+                return info
+            except (BadFileError, VideoTooLargeError) as error:
+                path.unlink(missing_ok=True)
+                if len(tried) < attempt:  # There was no other version to try.
+                    raise problem or error
+                problem = error
+        raise problem
+
+    # --- Backup service --------------------------------------------------
+
+    def _ask_backup(self, url: str) -> dict:
+        try:
+            response = self.client.post(
+                BACKUP_API,
+                data={"url": url, "hd": 1},
+                timeout=max(self.timeout, BACKUP_SECONDS),
+            )
+            response.raise_for_status()
+            reply = response.json()
+        except (httpx.HTTPError, ValueError) as error:
+            raise TikTokScraperError(f"No usable answer ({type(error).__name__})") from error
+
+        data = reply.get("data") if isinstance(reply, dict) else None
+        if not data or reply.get("code") != 0:
+            reason = reply.get("msg") if isinstance(reply, dict) else None
+            raise TikTokScraperError(reason or "Unexpected answer")
+        if data.get("images"):
+            raise PhotoPostError()
+        return data
+
+    @staticmethod
+    def _backup_info(data: dict) -> VideoInfo:
+        return VideoInfo(
+            video_id=str(data.get("id") or "unknown"),
+            author=(data.get("author") or {}).get("nickname") or "unknown",
+            description=data.get("title") or "",
+            video_url=urljoin(BACKUP_API, data.get("hdplay") or data.get("play") or ""),
+            duration=int(data.get("duration") or 0),
+            width=data.get("width") or 0,
+            height=data.get("height") or 0,
+        )
+
+    def _download_backup(self, url, path, prefer_h264, max_bytes, deadline, on_progress):
+        data = self._ask_backup(url)
+        versions = [("hdplay", "hd_size"), ("play", "size")]
+        if prefer_h264:  # "play" is the widely playable file.
+            versions.reverse()
+        files = [(data[link], data.get(size) or 0) for link, size in versions if data.get(link)]
+        if not files:
+            raise TikTokScraperError("No video link in the answer")
+        if max_bytes:
+            files = [(link, size) for link, size in files if size <= max_bytes]
+            if not files:
+                raise VideoTooLargeError()
+
+        for link, _ in files:
+            try:
+                self._save(urljoin(BACKUP_API, link), path, max_bytes, deadline, on_progress)
+                _check_is_video(path)
+                return self._backup_info(data)
+            except httpx.HTTPError as error:
+                problem = TikTokScraperError(f"Download failed ({type(error).__name__})")
+            except (BadFileError, VideoTooLargeError) as error:
+                problem = error
+        raise problem
+
+    def _save(self, link, path, max_bytes, deadline, on_progress):
+        with self.client.stream("GET", link, follow_redirects=True) as response:
+            response.raise_for_status()
+            if not response.headers.get("content-type", "").startswith("video/"):
+                raise BadFileError()
+            total = int(response.headers.get("content-length") or 0) or None
+            done = 0
+            with open(path, "wb") as file:
+                for chunk in response.iter_bytes(64 * 1024):
+                    deadline.check()
+                    done += len(chunk)
+                    if max_bytes and done > max_bytes:
+                        raise VideoTooLargeError()
+                    file.write(chunk)
+                    if on_progress:
+                        on_progress(done, total)

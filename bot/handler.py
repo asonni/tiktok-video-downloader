@@ -1,0 +1,156 @@
+import logging
+from collections import OrderedDict
+from contextlib import contextmanager
+from tempfile import TemporaryDirectory
+from threading import Event, Lock, Thread
+from typing import Callable
+
+from downloader.scraper import (
+    InvalidLinkError,
+    PhotoPostError,
+    TikTokScraper,
+    TikTokScraperError,
+    TimeLimitError,
+    VideoInfo,
+    VideoTooLargeError,
+)
+from downloader.utils import find_tiktok_url
+
+from .config import Settings
+from .telegram import TelegramClient, TelegramError, TelegramTimeout
+
+logger = logging.getLogger(__name__)
+
+MAX_VIDEO_BYTES = 49_000_000  # Telegram's limit is 50 MB, including the rest of the request.
+DOWNLOAD_SECONDS = 40
+CAPTION_UNITS = 1024  # Telegram counts UTF-16 units, so an emoji is two.
+REMEMBERED_UPDATES = 1000
+
+HELP = (
+    "Send me a TikTok video link and I'll reply with the video, without the watermark.\n\n"
+    "In TikTok, tap Share, then Copy link, and paste it here."
+)
+PRIVATE = "This is a private bot. To get access, send its owner your Telegram ID: {user_id}"
+FAILED = (
+    "I couldn't download that video. It may be private, deleted, or blocked in my region. "
+    "If it looks fine to you, try again in a minute."
+)
+UNSENT = "I got the video but couldn't send it to you. Please try again."
+UNCONFIRMED = "Telegram is slow to confirm your video. It may still arrive, so give it a minute."
+UNEXPECTED = "Something went wrong on my side. Please try again."
+
+
+def explain(error: TikTokScraperError) -> str:
+    if isinstance(error, InvalidLinkError):
+        return "That link has expired or doesn't lead to a video. Try copying it again."
+    if isinstance(error, PhotoPostError):
+        return "That's a photo post. I can only download videos."
+    if isinstance(error, VideoTooLargeError):
+        return "That video is over the 50 MB Telegram allows bots to send."
+    if isinstance(error, TimeLimitError):
+        return "That took too long. Please try again in a moment."
+    return FAILED
+
+
+def make_caption(info: VideoInfo) -> str:
+    caption = f"{info.author}\n{info.description}".strip()
+    return caption.encode("utf-16-le")[: CAPTION_UNITS * 2].decode("utf-16-le", "ignore")
+
+
+class Bot:
+    def __init__(
+        self,
+        settings: Settings,
+        telegram: TelegramClient,
+        make_scraper: Callable[[], TikTokScraper] = lambda: TikTokScraper(timeout=10),
+    ):
+        self._settings = settings
+        self._telegram = telegram
+        self._make_scraper = make_scraper
+        self._seen = OrderedDict()
+        self._seen_lock = Lock()
+
+    def handle(self, update: dict) -> None:
+        """Answer one Telegram update. Never raises, or Telegram would resend it."""
+        message = update.get("message") or {}
+        user_id = (message.get("from") or {}).get("id")
+        chat = message.get("chat") or {}
+        if not user_id or chat.get("type") != "private" or self._is_repeat(update.get("update_id")):
+            return
+
+        chat_id, message_id = chat["id"], message.get("message_id")
+        try:
+            reply = self._answer(user_id, chat_id, message_id, message)
+        except Exception:
+            logger.exception("Unexpected error")
+            reply = UNEXPECTED
+        if reply:
+            try:
+                self._telegram.send_message(chat_id, reply, message_id)
+            except TelegramError as error:
+                logger.error("Reply not sent: %s", error)
+
+    def _answer(self, user_id, chat_id, message_id, message):
+        """Do what was asked. Returns the text to reply with, if any."""
+        if user_id not in self._settings.allowed_user_ids:
+            return PRIVATE.format(user_id=user_id)
+
+        url = find_tiktok_url(message.get("text") or message.get("caption") or "")
+        if url is None:
+            return HELP
+
+        with self._uploading(chat_id), TemporaryDirectory() as folder:
+            try:
+                with self._make_scraper() as scraper:
+                    video = scraper.download(
+                        url,
+                        folder,
+                        prefer_h264=True,
+                        max_bytes=MAX_VIDEO_BYTES,
+                        time_limit=DOWNLOAD_SECONDS,
+                    )
+            except TikTokScraperError as error:
+                logger.warning("Download failed: %s", error)
+                return explain(error)
+            try:
+                self._telegram.send_video(
+                    chat_id, video.path, video.info, make_caption(video.info), message_id
+                )
+            except TelegramTimeout as error:
+                logger.warning("Video not confirmed: %s", error)
+                return UNCONFIRMED
+            except TelegramError as error:
+                logger.error("Video not sent: %s", error)
+                return UNSENT
+        return None
+
+    def _is_repeat(self, update_id) -> bool:
+        with self._seen_lock:
+            if update_id in self._seen:
+                return True
+            self._seen[update_id] = True
+            if len(self._seen) > REMEMBERED_UPDATES:
+                self._seen.popitem(last=False)
+            return False
+
+    @contextmanager
+    def _uploading(self, chat_id):
+        """Keep the "sending a video..." status visible until the work is done."""
+        done = Event()
+
+        def show():
+            while True:
+                try:
+                    self._telegram.send_uploading(chat_id)
+                except TelegramError:
+                    pass  # Only cosmetic.
+                if done.wait(4):
+                    return
+
+        thread = Thread(target=show, daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            done.set()
+            thread.join(timeout=5)
