@@ -1,10 +1,11 @@
 # Lets Render set the bot up from this repository. See docs/telegram-bot.md.
 services:
   - type: web
-    name: tiktok-telegram-bot
+    name: tiktok-telegram-bot-eu
     runtime: python
     plan: free
-    region: virginia
+    # TikTok hides some videos from some countries. Pick the region closest to you.
+    region: frankfurt
     buildCommand: pip install .
     startCommand: uvicorn bot.app:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /
