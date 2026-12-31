@@ -1,0 +1,16 @@
+# Lets Render set the bot up from this repository. See docs/telegram-bot.md.
+services:
+  - type: web
+    name: tiktok-telegram-bot
+    runtime: python
+    plan: free
+    region: virginia
+    buildCommand: pip install .
+    startCommand: uvicorn bot.app:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /
+    envVars:
+      # Render asks for these. They are never stored in this file.
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: ALLOWED_USER_IDS
+        sync: false

@@ -1,13 +1,20 @@
 [project]
 name = "tiktok-video-downloader"
-version = "0.1.0"
-description = "Download TikTok videos without watermark"
-requires-python = ">=3.9"
+version = "0.2.0"
+description = "Download TikTok videos without watermark, from the command line or Telegram"
+requires-python = ">=3.11"
 dependencies = [
-    "httpx>=0.27.0",
     "click>=8.1.0",
+    "fastapi>=0.115.0",
+    "httpx>=0.27.0",
     "rich>=13.0.0",
+    "uvicorn>=0.30.0",
+    # TikTok changes often. If downloads stop working, update this one first.
+    "yt-dlp>=2026.12.12",
 ]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0.0"]
 
 [project.scripts]
 tiktok-dl = "downloader.cli:main"
@@ -15,3 +22,6 @@ tiktok-dl = "downloader.cli:main"
 [build-system]
 requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["downloader", "bot"]
