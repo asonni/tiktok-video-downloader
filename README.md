@@ -152,11 +152,14 @@ To set it up:
 
 1. Deploy the main bot and connect Telegram to it, as described above.
 2. Deploy a second copy in another region, with the same `TELEGRAM_BOT_TOKEN` and `ALLOWED_USER_IDS`. Don't run `bot.set_webhook` for this one.
-3. In Render, open the **main** bot, go to **Environment**, add this setting, and save:
+3. In Render, open the **main** bot, go to **Environment**, add these settings, and save:
 
    | Key | Value |
    |---|---|
    | `FALLBACK_URL` | `https://your-second-bot-address.onrender.com` |
+   | `COPY_NAME` | A short name, such as `US` |
+
+   Give the second bot its own `COPY_NAME` too, such as `Frankfurt`.
 
 4. On your Mac, start the helper with the address of the **main** bot:
 
@@ -170,7 +173,7 @@ To set it up:
    tail -n 20 ~/Library/Logs/tiktok-telegram-bot.log
    ```
 
-If the Mac is off, the main bot carries on without it. The connected Mac keeps the main bot awake, which uses most of Render's 750 free hours a month. [The guide](docs/telegram-bot.md#let-the-copies-help-each-other) has the details.
+Each video says which one sent it, such as "Sent by: Mac mini". If the Mac is off, the main bot carries on without it. The connected Mac keeps the main bot awake, which uses most of Render's 750 free hours a month. [The guide](docs/telegram-bot.md#let-the-copies-help-each-other) has the details.
 
 ### Switch between them
 

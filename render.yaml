@@ -10,6 +10,9 @@ services:
     startCommand: uvicorn bot.app:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /
     envVars:
+      # Shown under each video this copy sends.
+      - key: COPY_NAME
+        value: Frankfurt
       # Render asks for these. They are never stored in this file.
       - key: TELEGRAM_BOT_TOKEN
         sync: false

@@ -262,6 +262,30 @@ def test_caption_names_the_author():
     assert make_caption(info(description="")) == "Me"
 
 
+def test_caption_says_which_copy_sent_the_video():
+    assert make_caption(info(), "Frankfurt") == "Me\nHi\n\nSent by: Frankfurt"
+    assert make_caption(info(description=""), "US") == "Me\n\nSent by: US"
+
+
+def test_long_titles_make_room_for_the_note():
+    caption = make_caption(info(description="😂" * 2000), "Mac mini")
+    assert len(caption.encode("utf-16-le")) // 2 <= 1024
+    assert caption.endswith("😂\n\nSent by: Mac mini")
+
+
+def test_videos_carry_the_name_of_this_copy(telegram, server):
+    settings = Settings(TOKEN, frozenset({OWNER}), copy_name="Frankfurt")
+    scraper = lambda: TikTokScraper(client=http_client({}), ydl_class=fake_ydl())  # noqa: E731
+    Bot(settings, telegram, scraper).handle(message())
+    assert b"Sent by: Frankfurt" in server.sent("sendVideo")[0]
+
+
+def test_copy_name_setting():
+    env = {"TELEGRAM_BOT_TOKEN": TOKEN}
+    assert Settings.from_env(env).copy_name == ""
+    assert Settings.from_env({**env, "COPY_NAME": " US "}).copy_name == "US"
+
+
 def test_caption_fits_telegrams_limit_counted_its_way():
     caption = make_caption(info(description="😂" * 2000))
     assert len(caption.encode("utf-16-le")) // 2 <= 1024

@@ -14,6 +14,7 @@ class Settings:
     token: str = field(repr=False)
     allowed_user_ids: frozenset
     fallback_url: str = ""  # Another copy to ask when this one can't get a video.
+    copy_name: str = ""  # Shown under each video this copy sends.
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "Settings":
@@ -28,7 +29,8 @@ class Settings:
         fallback_url = env.get("FALLBACK_URL", "").strip().rstrip("/")
         if fallback_url and not fallback_url.startswith("https://"):
             raise SettingsError("FALLBACK_URL must start with https://")
-        return cls(token, frozenset(int(part) for part in ids), fallback_url)
+        copy_name = env.get("COPY_NAME", "").strip()
+        return cls(token, frozenset(int(part) for part in ids), fallback_url, copy_name)
 
     @property
     def webhook_secret(self) -> str:

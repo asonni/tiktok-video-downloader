@@ -58,9 +58,11 @@ def explain(error: TikTokScraperError) -> str:
     return FAILED
 
 
-def make_caption(info: VideoInfo) -> str:
+def make_caption(info: VideoInfo, sent_by: str = "") -> str:
     caption = f"{info.author}\n{info.description}".strip()
-    return caption.encode("utf-16-le")[: CAPTION_UNITS * 2].decode("utf-16-le", "ignore")
+    note = f"\n\nSent by: {sent_by}" if sent_by else ""
+    room = CAPTION_UNITS * 2 - len(note.encode("utf-16-le"))
+    return caption.encode("utf-16-le")[:room].decode("utf-16-le", "ignore") + note
 
 
 class Bot:
@@ -147,8 +149,9 @@ class Bot:
                     max_bytes=MAX_VIDEO_BYTES,
                     time_limit=time_limit,
                 )
+            caption = make_caption(video.info, self._settings.copy_name)
             self._telegram.send_video(
-                job.chat_id, video.path, video.info, make_caption(video.info), job.message_id
+                job.chat_id, video.path, video.info, caption, job.message_id
             )
         logger.info("Video sent: %s", video.info.video_id)
 

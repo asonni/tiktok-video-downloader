@@ -6,6 +6,7 @@
 """
 
 import argparse
+import json
 import logging
 import os
 import plistlib
@@ -101,6 +102,17 @@ def _start() -> None:
     raise SetupError("macOS didn't start the bot")
 
 
+def mac_name(run=subprocess.run) -> str:
+    """Such as "Mac mini" or "MacBook Air"."""
+    report = run(
+        ["system_profiler", "SPHardwareDataType", "-json"], text=True, capture_output=True
+    )
+    try:
+        return json.loads(report.stdout)["SPHardwareDataType"][0]["machine_name"]
+    except (ValueError, KeyError, IndexError):
+        return "Mac"
+
+
 # --- Commands ----------------------------------------------------------------
 
 
@@ -146,7 +158,9 @@ def uninstall() -> None:
 
 def run() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s: %(message)s")
-    settings = Settings.from_env({**os.environ, "TELEGRAM_BOT_TOKEN": read_token()})
+    settings = Settings.from_env(
+        {"COPY_NAME": mac_name(), **os.environ, "TELEGRAM_BOT_TOKEN": read_token()}
+    )
     telegram = TelegramClient(settings.token)
     bot = Bot(settings, telegram)
     helper_for = os.environ.get("HELPER_FOR")

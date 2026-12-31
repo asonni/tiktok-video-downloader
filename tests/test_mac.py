@@ -80,3 +80,13 @@ def test_helper_setup_explains_connection_problems(answer, problem):
     client = httpx.Client(transport=httpx.MockTransport(lambda request: answer))
     with pytest.raises(mac.SetupError, match=problem):
         mac.check_help_line(HelpLine("https://bot.example", "secret", client))
+
+
+def test_mac_knows_what_it_is():
+    report = '{"SPHardwareDataType": [{"machine_name": "Mac mini"}]}'
+    assert mac.mac_name(lambda *a, **k: CompletedProcess(a, 0, stdout=report)) == "Mac mini"
+
+
+@pytest.mark.parametrize("output", ["", "not json", "{}", '{"SPHardwareDataType": []}'])
+def test_unknown_mac_is_just_called_mac(output):
+    assert mac.mac_name(lambda *a, **k: CompletedProcess(a, 0, stdout=output)) == "Mac"

@@ -52,6 +52,7 @@ Never commit them or paste them into a chat.
 |---|---|
 | `TELEGRAM_BOT_TOKEN` | The token @BotFather gives you. Store it as a secret. |
 | `ALLOWED_USER_IDS` | Telegram user IDs, separated by commas. Empty means nobody. |
+| `COPY_NAME` | Optional. Shown under each video as "Sent by: …", such as `US`. |
 
 ## Go live on Render
 
@@ -111,7 +112,9 @@ One hosted copy receives every link. When it can't get a video, it asks the othe
    ```
 
 Use either one or both. The copy that gets the video sends it straight to the chat. All copies
-must use the same bot token, which is also how they recognise each other.
+must use the same bot token, which is also how they recognise each other. Give each hosted copy
+its own `COPY_NAME`, and every video says which one sent it. A Mac uses its model name, such as
+"Mac mini".
 
 Good to know:
 
