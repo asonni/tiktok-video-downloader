@@ -104,7 +104,52 @@ Photo posts and private videos can't be downloaded.
 
 Send the bot a TikTok link and it replies with the video. Only the Telegram users you list can use it.
 
-[docs/telegram-bot.md](docs/telegram-bot.md) explains how to create the bot and run it, either on your Mac or online with Render.
+[docs/telegram-bot.md](docs/telegram-bot.md) explains how to create the bot and run it, either on your Mac or online with Render. These are the commands you'll need, run from the project folder. The ones that need the bot token ask for it and keep it hidden while you type.
+
+### Run the bot on your Mac
+
+Start it now and at every login. Replace `123456789` with your Telegram ID, or use `0` if you don't know it: the bot then replies to any message with your ID.
+
+```bash
+.venv/bin/python -m bot.mac install --allow 123456789
+```
+
+To allow several people, separate their IDs with commas: `--allow 123456789,987654321`.
+
+See what it has been doing, including every video it sent:
+
+```bash
+tail -n 20 ~/Library/Logs/tiktok-telegram-bot.log
+```
+
+Stop the bot and remove it from the Mac, including its token:
+
+```bash
+.venv/bin/python -m bot.mac uninstall
+```
+
+### Run the bot on Render
+
+Once the bot is deployed, check that it's running. It should answer `{"status":"ok"}`:
+
+```bash
+curl https://your-bot-address.onrender.com/
+```
+
+Connect Telegram to it. Use the exact address Render shows, because a similar one may belong to someone else:
+
+```bash
+.venv/bin/python -m bot.set_webhook https://your-bot-address.onrender.com
+```
+
+### Switch between them
+
+Only one place can receive messages at a time, and the last one you set up takes over.
+
+- **To your Mac:** run the `bot.mac install` command.
+- **To Render:** run the `bot.set_webhook` command, then `bot.mac uninstall`. Otherwise the Mac takes over again at your next login. Links still waiting for an answer are dropped, so send new ones after switching.
+
+TikTok only shows some videos in certain countries, judged by where the bot runs. If a video fails on Render but opens for you, running the bot on your Mac, or using `tiktok-dl` there, usually works.
 
 ## Options
 
@@ -184,6 +229,8 @@ If downloads fail:
 ```bash
 .venv/bin/python -m pip install --upgrade yt-dlp
 ```
+
+This updates `tiktok-dl`. If the bot runs on your Mac, run its `install` command again to restart it. On Render, raise the `yt-dlp` version in `pyproject.toml` and push.
 
 ## License
 
