@@ -8,6 +8,7 @@ from typing import Callable
 from downloader.scraper import (
     InvalidLinkError,
     PhotoPostError,
+    RegionLockedError,
     TikTokScraper,
     TikTokScraperError,
     TimeLimitError,
@@ -47,6 +48,8 @@ def explain(error: TikTokScraperError) -> str:
         return "That's a photo post. I can only download videos."
     if isinstance(error, VideoTooLargeError):
         return "That video is over the 50 MB Telegram allows bots to send."
+    if isinstance(error, RegionLockedError):
+        return "TikTok only shows that video in some countries, and I'm not running in one of them."
     if isinstance(error, TimeLimitError):
         return "That took too long. Please try again in a moment."
     return FAILED
@@ -122,6 +125,7 @@ class Bot:
             except TelegramError as error:
                 logger.error("Video not sent: %s", error)
                 return UNSENT
+            logger.info("Video sent: %s", video.info.video_id)
         return None
 
     def _is_repeat(self, update_id) -> bool:

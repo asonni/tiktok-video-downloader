@@ -5,6 +5,7 @@ from downloader import scraper as scraper_module
 from downloader.scraper import (
     InvalidLinkError,
     PhotoPostError,
+    RegionLockedError,
     TikTokScraper,
     TikTokScraperError,
     TimeLimitError,
@@ -306,6 +307,30 @@ def test_explains_when_both_methods_fail(tmp_path, answer):
     with pytest.raises(TikTokScraperError) as failure:
         scraper.download(URL, tmp_path)
     assert BLOCKED in str(failure.value)
+
+
+REGION_LOCKED = "[TikTok] 123: Video not available, status code 10231; please report this"
+
+
+def test_region_lock_is_reported_when_backup_fails_too(tmp_path):
+    scraper = make(fake_ydl(error=REGION_LOCKED), {TIKWM: httpx.Response(503)})
+    with pytest.raises(RegionLockedError):
+        scraper.download(URL, tmp_path)
+
+
+def test_backup_can_still_get_a_region_locked_video(tmp_path):
+    routes = {
+        TIKWM: httpx.Response(200, json=tikwm_reply()),
+        "https://cdn.example/hdplay.mp4": video_response(b"from backup"),
+    }
+    result = make(fake_ydl(error=REGION_LOCKED), routes).download(URL, tmp_path)
+    assert result.path.read_bytes() == mp4(b"from backup")
+
+
+def test_refusal_by_the_backup_names_the_reason(tmp_path):
+    scraper = make(fake_ydl(error=BLOCKED), {TIKWM: httpx.Response(403)})
+    with pytest.raises(TikTokScraperError, match="HTTP 403"):
+        scraper.download(URL, tmp_path)
 
 
 def test_gives_up_when_time_runs_out(tmp_path, monkeypatch):

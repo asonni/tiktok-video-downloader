@@ -35,6 +35,7 @@ def create_app(settings: Optional[Settings], bot: Optional[Bot]) -> FastAPI:
 
 
 def app_from_environment() -> FastAPI:
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     try:
         settings = Settings.from_env(os.environ)
     except SettingsError as error:

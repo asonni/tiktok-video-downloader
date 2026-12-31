@@ -104,7 +104,7 @@ Photo posts and private videos can't be downloaded.
 
 Send the bot a TikTok link and it replies with the video. Only the Telegram users you list can use it.
 
-[docs/telegram-bot.md](docs/telegram-bot.md) explains how to create the bot, put it online with Render, and connect it to Telegram.
+[docs/telegram-bot.md](docs/telegram-bot.md) explains how to create the bot and run it, either on your Mac or online with Render.
 
 ## Options
 
@@ -140,6 +140,8 @@ tiktok-video-downloader/
 │   ├── app.py              # Web app that receives Telegram's messages
 │   ├── handler.py          # Who may use the bot and what it replies
 │   ├── telegram.py         # Calls to Telegram
+│   ├── polling.py          # Collects messages without a public address
+│   ├── mac.py              # Runs the bot on a Mac
 │   ├── config.py           # Settings
 │   └── set_webhook.py      # Connects Telegram to the bot
 ├── docs/                   # Telegram bot guide and design notes

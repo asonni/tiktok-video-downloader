@@ -40,7 +40,7 @@ class FakeTelegramServer:
         if isinstance(failure, Exception):
             raise failure
         if failure:
-            return httpx.Response(400, json={"ok": False, "description": failure})
+            return httpx.Response(400, json={"ok": False, "error_code": 400, "description": failure})
         return httpx.Response(200, json={"ok": True, "result": {"url": "https://x.example"}})
 
     def sent(self, method):
@@ -181,6 +181,18 @@ def test_explains_posts_it_cannot_send(make_bot, server, ydl, expected):
     assert expected in server.replies[0]
 
 
+def test_explains_region_locked_videos(make_bot, server):
+    locked = fake_ydl(error="[TikTok] 123: Video not available, status code 10231")
+    make_bot(locked, BACKUP_DOWN).handle(message())
+    assert "some countries" in server.replies[0]
+
+
+def test_logs_every_video_sent(make_bot, caplog):
+    caplog.set_level(logging.INFO)
+    make_bot().handle(message())
+    assert "Video sent: 123" in caplog.text
+
+
 def test_explains_expired_links(make_bot, server):
     short = "https://vm.tiktok.com/abc123"
     make_bot(routes={short: httpx.Response(200)}).handle(message(short))
@@ -266,6 +278,30 @@ def test_token_never_reaches_errors_or_logs(telegram, server, caplog, failure):
         telegram.send_message(1, "hi")
     assert TOKEN not in "".join(traceback.format_exception(error.value))
     assert TOKEN not in caplog.text
+
+
+# --- Collecting messages ourselves ---------------------------------------
+
+
+def test_asks_telegram_for_new_messages(telegram, server):
+    telegram.get_updates(None)
+    telegram.get_updates(8)
+    first, second = server.sent("getUpdates")
+    assert "offset" not in first
+    assert second["offset"] == 8
+    assert second["allowed_updates"] == ["message"]
+
+
+def test_keeps_waiting_messages_when_the_webhook_is_removed(telegram, server):
+    telegram.delete_webhook()
+    assert server.sent("deleteWebhook") == [{"drop_pending_updates": False}]
+
+
+def test_errors_carry_telegrams_code(telegram, server):
+    server.failures["getUpdates"] = "Conflict"
+    with pytest.raises(TelegramError) as error:
+        telegram.get_updates(None)
+    assert error.value.code == 400
 
 
 # --- Web app -------------------------------------------------------------

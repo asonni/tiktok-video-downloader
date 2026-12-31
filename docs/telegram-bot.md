@@ -3,9 +3,48 @@
 Send the bot a TikTok link and it replies with the video, without the watermark. Only
 people you list can use it.
 
-## Settings
+## Where to run it
 
-Set these where the bot is hosted. Never commit them or paste them into a chat.
+TikTok only shows some videos in certain countries, and it goes by where the bot runs.
+
+- **On your Mac:** gets whatever TikTok shows where you are. Works only while the Mac is
+  awake. Telegram keeps new links for up to 24 hours, so the bot catches up afterwards.
+- **On Render:** always available, but can't get videos that are locked to other countries.
+
+Only one of them can receive messages at a time. The one you set up last takes over.
+
+## Run it on your Mac
+
+1. In Telegram, message **@BotFather**, send `/newbot`, and copy the token.
+2. Install the project, if you haven't already:
+
+   ```bash
+   python3 -m venv --clear .venv
+   ```
+
+   ```bash
+   .venv/bin/python -m pip install -e .
+   ```
+
+3. Start the bot, now and at every login. Use your own Telegram ID, or `0` if you don't know
+   it yet. The command asks for the token and keeps it in your Keychain:
+
+   ```bash
+   .venv/bin/python -m bot.mac install --allow 0
+   ```
+
+4. If you used `0`, send the bot any message. It replies with your ID. Run step 3 again with it.
+
+Its log is `~/Library/Logs/tiktok-telegram-bot.log`. After changing the code or updating
+`yt-dlp`, run step 3 again to restart it. To remove it:
+
+```bash
+.venv/bin/python -m bot.mac uninstall
+```
+
+## Settings on Render
+
+Never commit them or paste them into a chat.
 
 | Name | Value |
 |---|---|
@@ -67,7 +106,8 @@ fair-use page lists "Scrapers" and "Proxies" under "Never fair use".
 ## Limits
 
 - Videos up to 50 MB, which is Telegram's limit for bots.
-- Photo posts, private videos and region-blocked videos can't be downloaded.
+- Photo posts and private videos can't be downloaded. Region-locked videos only work if the
+  bot runs in a country where TikTok shows them.
 - The bot sends the format that plays on the most devices, which can be a lower
   resolution than `tiktok-dl` saves.
 - If TikTok refuses the request, the link is sent to tikwm.com, a third-party service.
@@ -85,4 +125,4 @@ pip install --upgrade yt-dlp
 ## Changing the token
 
 If the token leaks, send `/revoke` to @BotFather. Update `TELEGRAM_BOT_TOKEN`, redeploy,
-then run step 5 again.
+then run step 5 again. On a Mac, run its step 3 again.

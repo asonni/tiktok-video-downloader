@@ -37,6 +37,7 @@ MAX_REDIRECTS = 5
 # Leave the backup some time when TikTok itself is slow.
 DIRECT_SHARE_OF_TIME = 0.6
 DIRECT_ATTEMPTS = 3
+REGION_LOCK_CODE = "status code 10231"
 UNPLAYABLE_CODEC = "bytevc2"  # TikTok's own format. Only its app can play it.
 
 ProgressCallback = Callable[[int, Optional[int]], None]
@@ -49,6 +50,11 @@ class TikTokScraperError(Exception):
 class TimeLimitError(TikTokScraperError):
     def __init__(self):
         super().__init__("The download took too long")
+
+
+class RegionLockedError(TikTokScraperError):
+    def __init__(self):
+        super().__init__("TikTok only shows this video in some countries")
 
 
 class FinalError(TikTokScraperError):
@@ -284,7 +290,8 @@ class TikTokScraper:
         except (FinalError, TimeLimitError):
             raise
         except TikTokScraperError as backup_error:
-            if isinstance(direct_error, (PhotoPostError, TimeLimitError)):
+            logger.warning("The backup service failed too: %s", backup_error)
+            if isinstance(direct_error, (PhotoPostError, RegionLockedError, TimeLimitError)):
                 raise direct_error from backup_error
             raise TikTokScraperError(
                 f"TikTok: {direct_error}. Backup service: {backup_error}"
@@ -321,6 +328,8 @@ class TikTokScraper:
             with self._ydl_class(options) as ydl:
                 data = ydl.extract_info(url, download=download)
         except yt_dlp.utils.YoutubeDLError as error:
+            if REGION_LOCK_CODE in str(error):
+                raise RegionLockedError() from error
             raise TikTokScraperError(str(error).removeprefix("ERROR: ")) from error
 
         return VideoInfo(
@@ -380,6 +389,8 @@ class TikTokScraper:
             )
             response.raise_for_status()
             reply = response.json()
+        except httpx.HTTPStatusError as error:
+            raise TikTokScraperError(f"It answered HTTP {error.response.status_code}") from error
         except (httpx.HTTPError, ValueError) as error:
             raise TikTokScraperError(f"No usable answer ({type(error).__name__})") from error
 

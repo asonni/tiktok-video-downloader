@@ -14,6 +14,10 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 class TelegramError(Exception):
     """A failed Bot API call. Never contains the address, which holds the token."""
 
+    def __init__(self, message: str, code: Optional[int] = None):
+        super().__init__(message)
+        self.code = code
+
 
 class TelegramTimeout(TelegramError):
     """Telegram got the request but didn't confirm it in time. It may still act on it."""
@@ -62,6 +66,19 @@ class TelegramClient:
     def webhook_info(self) -> dict:
         return self._call("getWebhookInfo", json={})
 
+    def delete_webhook(self) -> None:
+        self._call("deleteWebhook", json={"drop_pending_updates": False})
+
+    def get_updates(self, offset: Optional[int]) -> list:
+        """Wait up to 50 seconds for new messages."""
+        payload = {"timeout": 50, "allowed_updates": ["message"]}
+        if offset is not None:
+            payload["offset"] = offset
+        return self._call("getUpdates", json=payload)
+
+    def username(self) -> str:
+        return self._call("getMe", json={})["username"]
+
     def _call(self, method: str, **request):
         try:
             reply = self._client.post(f"{self._base}/{method}", **request).json()
@@ -70,7 +87,9 @@ class TelegramClient:
         except (httpx.HTTPError, ValueError) as error:
             raise TelegramError(f"{method}: {type(error).__name__}") from None
         if not reply.get("ok"):
-            raise TelegramError(f"{method}: {reply.get('description', 'unknown error')}")
+            raise TelegramError(
+                f"{method}: {reply.get('description', 'unknown error')}", reply.get("error_code")
+            )
         return reply.get("result")
 
 
