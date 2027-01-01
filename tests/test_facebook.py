@@ -10,7 +10,7 @@ from downloader.scraper import (
     ScraperError,
     VideoScraper,
     VideoTooLargeError,
-    picture_size,
+    mp4_details,
 )
 from downloader.utils import find_video_url
 from tests.fakes import fake_ydl, http_client, mp4, redirect
@@ -208,7 +208,7 @@ def test_bot_sends_facebook_videos(telegram, server):  # noqa: F811
 
 
 def test_bot_explains_posts_that_need_a_login():
-    reply = explain(LoginNeededError())
+    reply = explain(LoginNeededError("Facebook"))
     assert "private" in reply and "group" in reply
 
 
@@ -244,22 +244,23 @@ def track(width, height):
     return box(b"trak", box(b"tkhd", bytes(76) + (width << 16).to_bytes(4, "big") + (height << 16).to_bytes(4, "big")))
 
 
-def film(*tracks):
-    return box(b"ftyp", b"isom") + box(b"free", b"xx") + box(b"moov", box(b"mvhd", bytes(100)) + b"".join(tracks))
+def film(*tracks, seconds=0):
+    times = bytes(12) + (1).to_bytes(4, "big") + seconds.to_bytes(4, "big") + bytes(80)
+    return box(b"ftyp", b"isom") + box(b"free", b"xx") + box(b"moov", box(b"mvhd", times) + b"".join(tracks))
 
 
 @pytest.mark.parametrize("content", [film(track(0, 0), track(720, 1280)), film(track(720, 1280), track(0, 0))])
 def test_reads_the_picture_size_from_the_file(tmp_path, content):
     path = tmp_path / "v.mp4"
     path.write_bytes(content)
-    assert picture_size(path) == (720, 1280)
+    assert mp4_details(path) == (720, 1280, 0)
 
 
 @pytest.mark.parametrize("content", [b"", mp4(b"hello"), film(), film(track(0, 0)), box(b"ftyp", b"isom") + b"\x00\x00\x00\x00moov"])
 def test_unreadable_picture_size_is_unknown(tmp_path, content):
     path = tmp_path / "v.mp4"
     path.write_bytes(content)
-    assert picture_size(path) == (0, 0)
+    assert mp4_details(path) == (0, 0, 0)
 
 
 def test_missing_picture_size_is_filled_in(tmp_path):

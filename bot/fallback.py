@@ -18,7 +18,7 @@ from uuid import uuid4
 
 import httpx
 
-from downloader.utils import is_facebook_url
+from downloader.utils import site_of
 
 logger = logging.getLogger(__name__)
 
@@ -56,8 +56,8 @@ class OtherCopy:
 
     def deliver(self, job: Job) -> bool:
         """Ask the other copy to send the video. True if it did."""
-        if is_facebook_url(job.url):
-            # Facebook refuses for lack of a login, not because of the country, so
+        if site_of(job.url) != "TikTok":
+            # The others refuse for lack of a login, not because of the country, so
             # waking another hosted copy would only cost time and free hours.
             return False
         logger.info("Asking %s", self._address)

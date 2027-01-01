@@ -22,7 +22,7 @@ console = Console()
 @click.option("--info", is_flag=True, help="Show video info without downloading")
 @click.option("--timeout", default=30.0, help="Request timeout in seconds", type=float)
 def main(url: str, output: str, filename: Optional[str], info: bool, timeout: float):
-    """Download videos from TikTok, without the watermark, and from Facebook.
+    """Download videos from TikTok, without the watermark, and from Facebook and Instagram.
 
     URL can be a full link, or a short one copied from the app.
     """

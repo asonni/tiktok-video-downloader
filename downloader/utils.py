@@ -20,7 +20,17 @@ _FACEBOOK_LINK = re.compile(
     r"|fb\.watch/[\w-]+)",
     re.ASCII | re.IGNORECASE,
 )
-_FACEBOOK_SHORT = re.compile(r"/share/(?:[a-z]/)?[\w-]+", re.ASCII)
+_INSTAGRAM_LINK = re.compile(
+    r"(?:https?://|(?<![\w./@:=-]))((?:www\.)?instagram\.com/[^\s<>\"']+)",
+    re.ASCII | re.IGNORECASE,
+)
+_SITES = {
+    "TikTok": ("tiktok.com",),
+    "Facebook": ("facebook.com", "fb.watch"),
+    "Instagram": ("instagram.com",),
+}
+_SHARE_PATH = re.compile(r"/share/(?:(?:[a-z]|reel|tv)/)?[\w-]+", re.ASCII)
+_INSTAGRAM_POST = re.compile(r"/(?:[\w.]+/)?(reels?|p|tv)/(?!audio/)([\w-]+)", re.ASCII)
 _FACEBOOK_POST = re.compile(
     r"/reel/\d+"
     r"|/[^/]+/videos/(?:[^/]+/)?\d+"
@@ -33,24 +43,47 @@ MAX_NAME_BYTES = 200  # File systems allow 255 bytes, and an emoji takes four.
 
 
 def find_video_url(text: str) -> Optional[str]:
-    """Return the first TikTok or Facebook link in the text, without tracking parameters."""
-    tiktok = _TIKTOK_LINK.search(text)
-    for match in _FACEBOOK_LINK.finditer(text):
-        if tiktok and tiktok.start() < match.start():
-            break
-        url = facebook_video_url(f"https://{match.group(1)}")
+    """Return the first link to a post that can hold a video, without tracking parameters."""
+    found = []
+    for pattern in (_TIKTOK_LINK, _FACEBOOK_LINK, _INSTAGRAM_LINK):
+        found += [(match.start(), match.group(1)) for match in pattern.finditer(text)]
+    for _, link in sorted(found):
+        url = plain_url(f"https://{link}")
         if url:
             return url
-    return f"https://{tiktok.group(1)}" if tiktok else None
+    return None
 
 
-def facebook_video_url(url: str) -> Optional[str]:
-    """Return the plain form of a Facebook link that can hold a video."""
+def site_of(url: str) -> Optional[str]:
+    host = (urlsplit(url).hostname or "").lower()
+    for site, domains in _SITES.items():
+        if any(host == domain or host.endswith(f".{domain}") for domain in domains):
+            return site
+    return None
+
+
+def plain_url(url: str) -> Optional[str]:
+    """Return the link's plain form, or None if it can't lead to a video."""
+    site = site_of(url)
+    if site == "Facebook":
+        return _plain_facebook_url(url)
+    if site == "Instagram":
+        return _plain_instagram_url(url)
+    return url if site else None
+
+
+def is_share_link(url: str) -> bool:
+    """Whether the link from an app only redirects to the real one."""
+    parts = urlsplit(url)
+    return parts.hostname == "fb.watch" or _SHARE_PATH.match(parts.path) is not None
+
+
+def _plain_facebook_url(url: str) -> Optional[str]:
     parts = urlsplit(url)
     if parts.hostname == "fb.watch":
         return f"https://fb.watch{parts.path.rstrip('/')}"
 
-    found = _FACEBOOK_SHORT.match(parts.path) or _FACEBOOK_POST.match(parts.path)
+    found = _SHARE_PATH.match(parts.path) or _FACEBOOK_POST.match(parts.path)
     if found:
         return f"https://www.facebook.com{found.group(0)}"
 
@@ -67,14 +100,16 @@ def facebook_video_url(url: str) -> Optional[str]:
     return None
 
 
-def is_facebook_url(url: str) -> bool:
-    host = urlsplit(url).hostname or ""
-    return host in ("facebook.com", "fb.watch") or host.endswith(".facebook.com")
-
-
-def is_facebook_short_link(url: str) -> bool:
-    parts = urlsplit(url)
-    return parts.hostname == "fb.watch" or _FACEBOOK_SHORT.match(parts.path) is not None
+def _plain_instagram_url(url: str) -> Optional[str]:
+    path = urlsplit(url).path
+    share = _SHARE_PATH.match(path)
+    if share:
+        return f"https://www.instagram.com{share.group(0)}"
+    post = _INSTAGRAM_POST.match(path)
+    if post:
+        kind = "reel" if post.group(1) == "reels" else post.group(1)
+        return f"https://www.instagram.com/{kind}/{post.group(2)}"
+    return None
 
 
 def extract_video_id(url: str) -> Optional[str]:

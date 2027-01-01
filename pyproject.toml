@@ -1,7 +1,7 @@
 [project]
 name = "tiktok-video-downloader"
 version = "0.2.0"
-description = "Download TikTok and Facebook videos, from the command line or Telegram"
+description = "Download TikTok, Facebook and Instagram videos, from the command line or Telegram"
 requires-python = ">=3.11"
 dependencies = [
     "click>=8.1.0",
@@ -9,7 +9,7 @@ dependencies = [
     "httpx>=0.27.0",
     "rich>=13.0.0",
     "uvicorn>=0.30.0",
-    # TikTok and Facebook change often. If downloads stop working, update this one first.
+    # These sites change often. If downloads stop working, update this one first.
     "yt-dlp>=2026.12.12",
 ]
 

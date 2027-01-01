@@ -33,7 +33,7 @@ CAPTION_UNITS = 1024  # Telegram counts UTF-16 units, so an emoji is two.
 REMEMBERED_UPDATES = 1000
 
 HELP = (
-    "Send me a TikTok or Facebook video link and I'll reply with the video. "
+    "Send me a TikTok, Facebook or Instagram video link and I'll reply with the video. "
     "TikTok videos come without the watermark.\n\n"
     "In the app, tap Share, then Copy link, and paste it here."
 )
@@ -60,8 +60,8 @@ def explain(error: ScraperError) -> str:
         return "That video is over the 50 MB Telegram allows bots to send."
     if isinstance(error, LoginNeededError):
         return (
-            "Facebook doesn't show me a video there. The post may be private, from a group, "
-            "age-restricted, or have no video."
+            f"{error.site} doesn't show me a video there. The post may be private, from a "
+            "group, age-restricted, or have no video."
         )
     if isinstance(error, RegionLockedError):
         return "TikTok only shows that video in some countries, and I'm not running in one of them."

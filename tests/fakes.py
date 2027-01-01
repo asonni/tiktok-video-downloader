@@ -25,7 +25,7 @@ AUDIO = {"format_id": "audio", "vcodec": "none", "acodec": "mp3"}
 
 
 def fake_ydl(formats=(H264, HEVC), error=None, on_download=None, body=None, stubs=(),
-             bodies=None, as_playlist=False, size=(576, 1024), raw=None):
+             bodies=None, as_playlist=False, size=(576, 1024), raw=None, duration=10):
     """Build a class that behaves like yt_dlp.YoutubeDL for one video.
 
     Versions whose format_id is in stubs download as a useless 20-byte file.
@@ -49,7 +49,7 @@ def fake_ydl(formats=(H264, HEVC), error=None, on_download=None, body=None, stub
                 "id": "123",
                 "channel": "Some Author",
                 "description": "A title",
-                "duration": 10,
+                "duration": duration,
                 "width": size[0],
                 "height": size[1],
                 "url": "https://cdn.example/video.mp4",
