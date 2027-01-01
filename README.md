@@ -1,10 +1,11 @@
-# TikTok Video Downloader
+# TikTok and Facebook Video Downloader
 
-Download TikTok videos without the watermark, from the command line or through your own private Telegram bot.
+Download TikTok videos without the watermark, and public Facebook videos, from the command line or through your own private Telegram bot.
 
 ## Features
 
 - Download TikTok videos without watermark
+- Download public Facebook videos and reels
 - Support for multiple URL formats (full URLs, short links), even inside other text
 - Progress bar during download
 - Video metadata extraction (author, description, duration, resolution)
@@ -92,17 +93,27 @@ tiktok-dl "https://www.tiktok.com/@username/video/1234567890" --info
 
 ### Supported URL formats
 
+TikTok:
+
 - `https://www.tiktok.com/@username/video/1234567890`
 - `https://vm.tiktok.com/abc123/`
 - `https://vt.tiktok.com/xyz789`
 - `https://www.tiktok.com/t/abc123`
 - `https://m.tiktok.com/v/1234567890.html`
 
-Photo posts and private videos can't be downloaded.
+Facebook:
+
+- `https://www.facebook.com/share/r/abc123/` and other share links from the app
+- `https://fb.watch/abc123/`
+- `https://www.facebook.com/reel/1234567890`
+- `https://www.facebook.com/watch/?v=1234567890`
+- `https://www.facebook.com/page/videos/1234567890`
+
+Photo posts and private videos can't be downloaded. Neither can Facebook posts that need a login, such as age-restricted videos and posts in private groups.
 
 ## Telegram bot
 
-Send the bot a TikTok link and it replies with the video. Only the Telegram users you list can use it.
+Send the bot a TikTok or Facebook link and it replies with the video. Only the Telegram users you list can use it.
 
 [docs/telegram-bot.md](docs/telegram-bot.md) explains how to create the bot and run it, either on your Mac or online with Render. These are the commands you'll need, run from the project folder. The ones that need the bot token ask for it and keep it hidden while you type.
 
@@ -285,10 +296,10 @@ tiktok-video-downloader/
 
 ### How downloads work
 
-1. [yt-dlp](https://github.com/yt-dlp/yt-dlp) downloads the video directly from TikTok.
-2. If that fails, the link is sent to tikwm.com, a third-party service, as a backup.
+1. [yt-dlp](https://github.com/yt-dlp/yt-dlp) downloads the video directly from TikTok or Facebook.
+2. If that fails for a TikTok video, the link is sent to tikwm.com, a third-party service, as a backup. Facebook links are never sent there.
 
-TikTok limits automated requests, so a download can still fail, especially after many in a short time.
+Both sites limit automated requests, so a download can still fail, especially after many in a short time.
 
 Only download videos you have the right to use.
 
@@ -311,8 +322,8 @@ python3 -m venv --clear .venv
 If downloads fail:
 
 1. **Check the link**: Make sure the video exists, is public, and opens in your region
-2. **Wait and retry**: TikTok may be limiting how often you can download
-3. **Update yt-dlp**: TikTok changes often, and yt-dlp is updated to match
+2. **Wait and retry**: TikTok or Facebook may be limiting how often you can download
+3. **Update yt-dlp**: Both sites change often, and yt-dlp is updated to match
 
 ```bash
 .venv/bin/python -m pip install --upgrade yt-dlp

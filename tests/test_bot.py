@@ -12,7 +12,7 @@ from bot.config import Settings, SettingsError
 from bot.fallback import WaitingRoom
 from bot.handler import MAX_VIDEO_BYTES, Bot, make_caption
 from bot.telegram import TelegramClient, TelegramError
-from downloader.scraper import TikTokScraper, TimeLimitError, VideoInfo
+from downloader.scraper import VideoScraper, TimeLimitError, VideoInfo
 from tests.fakes import AUDIO, BLOCKED, H264, fake_ydl, http_client
 
 TOKEN = "123456:test-token"
@@ -68,7 +68,7 @@ def make_bot(telegram):
         return Bot(
             SETTINGS,
             telegram,
-            lambda: TikTokScraper(client=http_client(routes or {}), ydl_class=ydl or fake_ydl()),
+            lambda: VideoScraper(client=http_client(routes or {}), ydl_class=ydl or fake_ydl()),
         )
 
     return make
@@ -223,7 +223,7 @@ def test_does_not_claim_failure_when_telegram_is_only_slow(make_bot, server):
 def test_limits_every_download_and_explains_slow_ones(telegram, server):
     asked = {}
 
-    class SlowScraper(TikTokScraper):
+    class SlowScraper(VideoScraper):
         def download(self, url, output_dir, **options):
             asked.update(options)
             raise TimeLimitError()
@@ -275,7 +275,7 @@ def test_long_titles_make_room_for_the_note():
 
 def test_videos_carry_the_name_of_this_copy(telegram, server):
     settings = Settings(TOKEN, frozenset({OWNER}), copy_name="Frankfurt")
-    scraper = lambda: TikTokScraper(client=http_client({}), ydl_class=fake_ydl())  # noqa: E731
+    scraper = lambda: VideoScraper(client=http_client({}), ydl_class=fake_ydl())  # noqa: E731
     Bot(settings, telegram, scraper).handle(message())
     assert b"Sent by: Frankfurt" in server.sent("sendVideo")[0]
 

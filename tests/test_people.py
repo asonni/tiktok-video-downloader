@@ -6,7 +6,7 @@ import pytest
 from bot.config import Settings
 from bot.handler import Bot
 from bot.telegram import TelegramClient
-from downloader.scraper import TikTokScraper
+from downloader.scraper import VideoScraper
 from tests.fakes import fake_ydl, http_client
 from tests.test_bot import OWNER, STRANGER, TOKEN, URL, message
 
@@ -79,7 +79,7 @@ def start(chat):
 
     def start(settings=SETTINGS):
         telegram = TelegramClient(TOKEN, httpx.Client(transport=httpx.MockTransport(chat)))
-        scraper = lambda: TikTokScraper(client=http_client({}), ydl_class=fake_ydl())  # noqa: E731
+        scraper = lambda: VideoScraper(client=http_client({}), ydl_class=fake_ydl())  # noqa: E731
         bot, updates = Bot(settings, telegram, scraper), iter(range(1, 1000))
 
         def say(text, user=OWNER):

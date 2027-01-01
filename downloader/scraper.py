@@ -1,26 +1,29 @@
-"""Download TikTok videos without a watermark.
+"""Download videos from TikTok, without a watermark, and from Facebook.
 
-yt-dlp reads the video directly from TikTok. If that fails, the tikwm.com
-service is used as a backup.
+yt-dlp reads the video directly from the site. If TikTok refuses, the tikwm.com
+service is used as a backup. There is no backup for Facebook.
 """
 
 import logging
 import re
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
-from typing import Callable, Optional, Union
-from urllib.parse import urljoin, urlsplit
+from typing import Callable, Optional, Tuple, Union
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 import httpx
 import yt_dlp
 
 from .utils import (
     extract_video_id,
-    find_tiktok_url,
+    facebook_video_url,
+    find_video_url,
     get_output_path,
+    is_facebook_short_link,
+    is_facebook_url,
     is_photo_url,
     sanitize_filename,
 )
@@ -38,26 +41,38 @@ MAX_REDIRECTS = 5
 DIRECT_SHARE_OF_TIME = 0.6
 DIRECT_ATTEMPTS = 3
 REGION_LOCK_CODE = "status code 10231"
+# Without these, a short link could lead to a whole profile or another site.
+TIKTOK_EXTRACTORS = ["TikTok", r"vm\.tiktok"]
+FACEBOOK_EXTRACTORS = ["facebook", "facebook:reel"]
+# How yt-dlp's message reads when Facebook hides a post from visitors.
+FACEBOOK_LOGIN = re.compile(
+    r"registered users|requires authentication|without being logged-in|No video formats found"
+)
 UNPLAYABLE_CODEC = "bytevc2"  # TikTok's own format. Only its app can play it.
 
 ProgressCallback = Callable[[int, Optional[int]], None]
 
 
-class TikTokScraperError(Exception):
+class ScraperError(Exception):
     """The video could not be downloaded."""
 
 
-class TimeLimitError(TikTokScraperError):
+class TimeLimitError(ScraperError):
     def __init__(self):
         super().__init__("The download took too long")
 
 
-class RegionLockedError(TikTokScraperError):
+class RegionLockedError(ScraperError):
     def __init__(self):
         super().__init__("TikTok only shows this video in some countries")
 
 
-class FinalError(TikTokScraperError):
+class LoginNeededError(ScraperError):
+    def __init__(self):
+        super().__init__("Facebook shows no public video there")
+
+
+class FinalError(ScraperError):
     """A problem with the post itself, so trying another method won't help."""
 
 
@@ -92,7 +107,7 @@ class DownloadedVideo:
     info: VideoInfo
 
 
-class BadFileError(TikTokScraperError):
+class BadFileError(ScraperError):
     """The file isn't a video. Another version of the same video may be fine."""
 
     def __init__(self):
@@ -104,6 +119,37 @@ def _check_is_video(path: Path) -> None:
     with open(path, "rb") as file:
         if file.read(8)[4:] != b"ftyp":  # How every MP4 file starts.
             raise BadFileError()
+
+
+def picture_size(path: Path) -> Tuple[int, int]:
+    """Read the width and height from an MP4 file, or return (0, 0)."""
+
+    def boxes(data):
+        start = 0
+        while start + 8 <= len(data):
+            length = int.from_bytes(data[start : start + 4], "big")
+            if length < 8:
+                return
+            yield data[start + 4 : start + 8], data[start + 8 : start + length]
+            start += length
+
+    with open(path, "rb") as file:
+        while len(header := file.read(8)) == 8:
+            length = int.from_bytes(header[:4], "big")
+            if length == 1:  # A large box gives its length after the header.
+                length = int.from_bytes(file.read(8), "big") - 8
+            if length < 8:
+                break
+            if header[4:] != b"moov":
+                file.seek(length - 8, 1)
+                continue
+            for kind, track in boxes(file.read(length - 8)):
+                content = dict(boxes(track)).get(b"tkhd", b"") if kind == b"trak" else b""
+                width, height = (int.from_bytes(content[i : i + 2], "big") for i in (-8, -4))
+                if width and height:
+                    return width, height
+            break
+    return 0, 0
 
 
 class _Deadline:
@@ -149,7 +195,7 @@ def _format_picker(prefer_h264: bool, max_bytes: Optional[int], tried: Optional[
 
         clean = [f for f in videos if "watermarked" not in (f.get("format_note") or "")]
         if not clean:
-            raise TikTokScraperError("Only a watermarked version is available")
+            raise ScraperError("Only a watermarked version is available")
 
         if max_bytes:
             clean = [f for f in clean if (size(f) or 0) <= max_bytes]
@@ -169,7 +215,7 @@ def _format_picker(prefer_h264: bool, max_bytes: Optional[int], tried: Optional[
     return pick
 
 
-class TikTokScraper:
+class VideoScraper:
     def __init__(
         self,
         timeout: float = 30.0,
@@ -192,10 +238,12 @@ class TikTokScraper:
     # --- Public API ------------------------------------------------------
 
     def resolve_url(self, text: str) -> str:
-        """Find the TikTok link in the text and return the full video link."""
-        url = find_tiktok_url(text)
+        """Find the video link in the text and return its full form."""
+        url = find_video_url(text)
         if url is None:
-            raise InvalidLinkError("No TikTok video link found")
+            raise InvalidLinkError("No TikTok or Facebook video link found")
+        if is_facebook_url(url):
+            return self._follow_facebook_link(url) if is_facebook_short_link(url) else url
         if extract_video_id(url) is None:
             url = self._follow_short_link(url)
         if is_photo_url(url):
@@ -209,9 +257,10 @@ class TikTokScraper:
 
     def get_video_info(self, url: str) -> VideoInfo:
         url = self.resolve_url(url)
+        backup = None if is_facebook_url(url) else lambda: self._backup_info(self._ask_backup(url))
         return self._first_that_works(
             lambda: self._run_ytdlp(url, {"format": _format_picker(False, None)}, download=False),
-            lambda: self._backup_info(self._ask_backup(url)),
+            backup,
         )
 
     def download(
@@ -232,19 +281,31 @@ class TikTokScraper:
         deadline = _Deadline(time_limit)
         direct_deadline = _Deadline(time_limit and time_limit * DIRECT_SHARE_OF_TIME)
         url = self.resolve_url(url)
+        has_backup = not is_facebook_url(url)
 
         # Not inside output_dir, because yt-dlp gives "%" and "$" in paths a meaning.
         with TemporaryDirectory(prefix="tiktok-") as folder:
             part = Path(folder) / "video.mp4"
             info = self._first_that_works(
                 lambda: self._download_direct(
-                    url, part, prefer_h264, max_bytes, direct_deadline, on_progress
+                    url,
+                    part,
+                    prefer_h264,
+                    max_bytes,
+                    direct_deadline if has_backup else deadline,
+                    on_progress,
                 ),
-                lambda: self._download_backup(
-                    url, part, prefer_h264, max_bytes, deadline, on_progress
+                has_backup
+                and (
+                    lambda: self._download_backup(
+                        url, part, prefer_h264, max_bytes, deadline, on_progress
+                    )
                 ),
                 deadline,
             )
+            if not (info.width and info.height):
+                width, height = picture_size(part)
+                info = replace(info, width=width, height=height)
             final = self._final_path(output_dir, filename, info)
             shutil.move(part, final)
         return DownloadedVideo(final, info)
@@ -270,8 +331,30 @@ class TikTokScraper:
                 return url
         raise InvalidLinkError("This link has expired or doesn't lead to a video")
 
+    def _follow_facebook_link(self, short_url: str) -> str:
+        try:
+            # Facebook answers 400 unless the request looks like opening a page.
+            response = self.client.head(
+                short_url, headers={"Sec-Fetch-Mode": "navigate"}, follow_redirects=False
+            )
+        except httpx.HTTPError as error:
+            raise ScraperError(f"Facebook didn't answer ({type(error).__name__})") from error
+
+        target = urljoin(short_url, response.headers.get("location", ""))
+        if urlsplit(target).path.startswith("/login"):  # It names the post it is hiding.
+            target = parse_qs(urlsplit(target).query).get("next", [""])[0]
+        video = facebook_video_url(target) if is_facebook_url(target) else None
+        if video is None or is_facebook_short_link(video):
+            raise ScraperError(f"Facebook didn't say where the link leads (HTTP {response.status_code})")
+        return video
+
     @staticmethod
     def _first_that_works(direct, backup, deadline: Optional[_Deadline] = None):
+        if not backup:
+            try:
+                return direct()
+            except PhotoPostError as error:
+                raise ScraperError("There is no ready-made version with sound") from error
         try:
             return direct()
         except PhotoPostError as error:
@@ -279,7 +362,7 @@ class TikTokScraper:
             direct_error = error
         except FinalError:
             raise
-        except TikTokScraperError as error:
+        except ScraperError as error:
             direct_error = error
 
         if deadline:
@@ -289,11 +372,11 @@ class TikTokScraper:
             return backup()
         except (FinalError, TimeLimitError):
             raise
-        except TikTokScraperError as backup_error:
+        except ScraperError as backup_error:
             logger.warning("The backup service failed too: %s", backup_error)
             if isinstance(direct_error, (PhotoPostError, RegionLockedError, TimeLimitError)):
                 raise direct_error from backup_error
-            raise TikTokScraperError(
+            raise ScraperError(
                 f"TikTok: {direct_error}. Backup service: {backup_error}"
             ) from backup_error
 
@@ -301,13 +384,13 @@ class TikTokScraper:
     def _final_path(output_dir, filename: Optional[str], info: VideoInfo) -> Path:
         if filename:
             return get_output_path(output_dir, filename)
-        name = sanitize_filename(info.description or f"tiktok_{info.video_id}")
+        name = sanitize_filename(info.description or f"video_{info.video_id}")
         path = get_output_path(output_dir, f"{name}.mp4")
         if path.exists():  # Many videos share a title such as "#fyp".
             path = path.with_name(f"{name}_{info.video_id}.mp4")
         return path
 
-    # --- Directly from TikTok --------------------------------------------
+    # --- Directly from the site ------------------------------------------
 
     def _run_ytdlp(self, url: str, options: dict, download: bool) -> VideoInfo:
         options = {
@@ -315,10 +398,12 @@ class TikTokScraper:
             "noprogress": True,
             "logger": _SilentLogger(),
             "color": "never",
-            # Without this, a short link could lead to a whole profile or another site.
-            "allowed_extractors": ["TikTok", r"vm\.tiktok"],
+            "allowed_extractors": (
+                FACEBOOK_EXTRACTORS if is_facebook_url(url) else TIKTOK_EXTRACTORS
+            ),
             "cachedir": False,
             "noplaylist": True,
+            "playlist_items": "1",  # A Facebook post can hold several videos.
             "socket_timeout": min(self.timeout, 10),
             "retries": 1,
             "extractor_retries": 1,
@@ -330,8 +415,15 @@ class TikTokScraper:
         except yt_dlp.utils.YoutubeDLError as error:
             if REGION_LOCK_CODE in str(error):
                 raise RegionLockedError() from error
-            raise TikTokScraperError(str(error).removeprefix("ERROR: ")) from error
+            if is_facebook_url(url) and FACEBOOK_LOGIN.search(str(error)):
+                logger.warning("Facebook: %s", error)
+                raise LoginNeededError() from error
+            raise ScraperError(str(error).removeprefix("ERROR: ")) from error
 
+        if data.get("_type") == "playlist":
+            data = next(iter(data.get("entries") or []), None)
+        if not data:
+            raise LoginNeededError() if is_facebook_url(url) else ScraperError("No video found")
         return VideoInfo(
             video_id=str(data.get("id") or "unknown"),
             author=data.get("channel") or data.get("uploader") or "unknown",
@@ -368,7 +460,7 @@ class TikTokScraper:
             try:
                 info = self._run_ytdlp(url, options, download=True)
                 if not path.exists():
-                    raise TikTokScraperError("No video file was received")
+                    raise ScraperError("No video file was received")
                 _check_is_video(path)
                 return info
             except (BadFileError, VideoTooLargeError) as error:
@@ -390,14 +482,14 @@ class TikTokScraper:
             response.raise_for_status()
             reply = response.json()
         except httpx.HTTPStatusError as error:
-            raise TikTokScraperError(f"It answered HTTP {error.response.status_code}") from error
+            raise ScraperError(f"It answered HTTP {error.response.status_code}") from error
         except (httpx.HTTPError, ValueError) as error:
-            raise TikTokScraperError(f"No usable answer ({type(error).__name__})") from error
+            raise ScraperError(f"No usable answer ({type(error).__name__})") from error
 
         data = reply.get("data") if isinstance(reply, dict) else None
         if not data or reply.get("code") != 0:
             reason = reply.get("msg") if isinstance(reply, dict) else None
-            raise TikTokScraperError(reason or "Unexpected answer")
+            raise ScraperError(reason or "Unexpected answer")
         if data.get("images"):
             raise PhotoPostError()
         return data
@@ -421,7 +513,7 @@ class TikTokScraper:
             versions.reverse()
         files = [(data[link], data.get(size) or 0) for link, size in versions if data.get(link)]
         if not files:
-            raise TikTokScraperError("No video link in the answer")
+            raise ScraperError("No video link in the answer")
         if max_bytes:
             files = [(link, size) for link, size in files if size <= max_bytes]
             if not files:
@@ -433,7 +525,7 @@ class TikTokScraper:
                 _check_is_video(path)
                 return self._backup_info(data)
             except httpx.HTTPError as error:
-                problem = TikTokScraperError(f"Download failed ({type(error).__name__})")
+                problem = ScraperError(f"Download failed ({type(error).__name__})")
             except (BadFileError, VideoTooLargeError) as error:
                 problem = error
         raise problem

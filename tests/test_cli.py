@@ -3,7 +3,7 @@ import pytest
 from click.testing import CliRunner
 
 from downloader import cli
-from downloader.scraper import TikTokScraper
+from downloader.scraper import VideoScraper
 from tests.fakes import AUDIO, fake_ydl, http_client, mp4
 
 URL = "https://www.tiktok.com/@user/video/123"
@@ -14,8 +14,8 @@ def run(monkeypatch):
     def run(*args, ydl=None):
         monkeypatch.setattr(
             cli,
-            "TikTokScraper",
-            lambda timeout: TikTokScraper(
+            "VideoScraper",
+            lambda timeout: VideoScraper(
                 timeout,
                 http_client({"https://www.tikwm.com/api/": httpx.Response(503)}),
                 ydl or fake_ydl(),
@@ -43,6 +43,11 @@ def test_info_shows_details_without_saving(run, tmp_path):
     assert result.exit_code == 0, result.output
     assert "Some Author" in result.output
     assert list(tmp_path.iterdir()) == []
+
+
+def test_info_does_not_invent_a_resolution(run):
+    result = run(URL, "--info", ydl=fake_ydl(size=(None, None)))
+    assert "0x0" not in result.output and "unknown" in result.output
 
 
 def test_titles_with_square_brackets_are_shown_as_written(run, tmp_path):

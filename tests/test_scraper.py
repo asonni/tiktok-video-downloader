@@ -6,8 +6,8 @@ from downloader.scraper import (
     InvalidLinkError,
     PhotoPostError,
     RegionLockedError,
-    TikTokScraper,
-    TikTokScraperError,
+    VideoScraper,
+    ScraperError,
     TimeLimitError,
     VideoTooLargeError,
 )
@@ -32,7 +32,7 @@ TIKWM = "https://www.tikwm.com/api/"
 
 
 def make(ydl=None, routes=None):
-    return TikTokScraper(client=http_client(routes or {}), ydl_class=ydl or fake_ydl())
+    return VideoScraper(client=http_client(routes or {}), ydl_class=ydl or fake_ydl())
 
 
 def tikwm_only(reply, **files):
@@ -266,7 +266,7 @@ def test_backup_tries_its_other_file_when_one_is_a_stub(tmp_path):
 
 def test_stub_is_never_delivered_as_a_video(tmp_path):
     scraper = tikwm_only(tikwm_reply(), play=stub_response(), hdplay=stub_response())
-    with pytest.raises(TikTokScraperError):
+    with pytest.raises(ScraperError):
         scraper.download(URL, tmp_path)
     assert list(tmp_path.iterdir()) == []
 
@@ -279,15 +279,15 @@ def test_backup_gets_extra_time_to_answer(tmp_path):
         return httpx.Response(503)
 
     client = httpx.Client(transport=httpx.MockTransport(slow_service), timeout=10)
-    scraper = TikTokScraper(timeout=10, client=client, ydl_class=fake_ydl(error=BLOCKED))
-    with pytest.raises(TikTokScraperError):
+    scraper = VideoScraper(timeout=10, client=client, ydl_class=fake_ydl(error=BLOCKED))
+    with pytest.raises(ScraperError):
         scraper.download(URL, tmp_path)
     assert waits == [20]
 
 
 def test_error_page_is_never_saved_as_a_video(tmp_path):
     page = httpx.Response(200, html="<html>blocked</html>")
-    with pytest.raises(TikTokScraperError):
+    with pytest.raises(ScraperError):
         tikwm_only(tikwm_reply(play=None), hdplay=page).download(URL, tmp_path)
     assert list(tmp_path.iterdir()) == []
 
@@ -304,7 +304,7 @@ def test_error_page_is_never_saved_as_a_video(tmp_path):
 )
 def test_explains_when_both_methods_fail(tmp_path, answer):
     scraper = make(fake_ydl(error=BLOCKED), {TIKWM: answer})
-    with pytest.raises(TikTokScraperError) as failure:
+    with pytest.raises(ScraperError) as failure:
         scraper.download(URL, tmp_path)
     assert BLOCKED in str(failure.value)
 
@@ -329,7 +329,7 @@ def test_backup_can_still_get_a_region_locked_video(tmp_path):
 
 def test_refusal_by_the_backup_names_the_reason(tmp_path):
     scraper = make(fake_ydl(error=BLOCKED), {TIKWM: httpx.Response(403)})
-    with pytest.raises(TikTokScraperError, match="HTTP 403"):
+    with pytest.raises(ScraperError, match="HTTP 403"):
         scraper.download(URL, tmp_path)
 
 
@@ -342,7 +342,7 @@ def test_gives_up_when_time_runs_out(tmp_path, monkeypatch):
 
     # http_client fails the test if the backup is tried after time is up.
     scraper = make(fake_ydl(on_download=stall))
-    with pytest.raises(TikTokScraperError, match="too long"):
+    with pytest.raises(ScraperError, match="too long"):
         scraper.download(URL, tmp_path, time_limit=40)
 
 
@@ -384,8 +384,8 @@ def test_backup_download_also_respects_the_time_limit(tmp_path, monkeypatch):
         return video_response(b"late")
 
     client = httpx.Client(transport=httpx.MockTransport(serve))
-    scraper = TikTokScraper(client=client, ydl_class=fake_ydl(error=BLOCKED))
-    with pytest.raises(TikTokScraperError, match="too long"):
+    scraper = VideoScraper(client=client, ydl_class=fake_ydl(error=BLOCKED))
+    with pytest.raises(ScraperError, match="too long"):
         scraper.download(URL, tmp_path, time_limit=40)
 
 

@@ -24,7 +24,8 @@ WATERMARKED = {
 AUDIO = {"format_id": "audio", "vcodec": "none", "acodec": "mp3"}
 
 
-def fake_ydl(formats=(H264, HEVC), error=None, on_download=None, body=None, stubs=()):
+def fake_ydl(formats=(H264, HEVC), error=None, on_download=None, body=None, stubs=(),
+             bodies=None, as_playlist=False, size=(576, 1024), raw=None):
     """Build a class that behaves like yt_dlp.YoutubeDL for one video.
 
     Versions whose format_id is in stubs download as a useless 20-byte file.
@@ -49,15 +50,18 @@ def fake_ydl(formats=(H264, HEVC), error=None, on_download=None, body=None, stub
                 "channel": "Some Author",
                 "description": "A title",
                 "duration": 10,
-                "width": 576,
-                "height": 1024,
+                "width": size[0],
+                "height": size[1],
                 "url": "https://cdn.example/video.mp4",
                 "format_id": chosen["format_id"],
             }
             if download:
                 if on_download:
                     on_download()
-                data = STUB if chosen["format_id"] in stubs else mp4(body or chosen["format_id"].encode())
+                data = STUB if chosen["format_id"] in stubs else mp4(
+                    (bodies or {}).get(chosen["format_id"]) or body or chosen["format_id"].encode()
+                )
+                data = (raw or {}).get(chosen["format_id"], data)
                 for hook in self.options["progress_hooks"]:
                     hook({
                         "status": "downloading",
@@ -65,7 +69,7 @@ def fake_ydl(formats=(H264, HEVC), error=None, on_download=None, body=None, stub
                         "total_bytes": chosen.get("filesize"),
                     })
                 Path(self.options["outtmpl"]).write_bytes(data)
-            return info
+            return {"_type": "playlist", "id": "post", "entries": [info]} if as_playlist else info
 
     return FakeYoutubeDL
 

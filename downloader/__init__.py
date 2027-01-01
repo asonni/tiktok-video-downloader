@@ -1,3 +1,3 @@
-from .scraper import TikTokScraper
+from .scraper import VideoScraper
 
-__all__ = ["TikTokScraper"]
+__all__ = ["VideoScraper"]

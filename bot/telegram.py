@@ -50,7 +50,7 @@ class TelegramClient:
         if reply_to:
             fields["reply_parameters"] = json.dumps(_reply(reply_to))
         with open(path, "rb") as file:
-            video = (f"tiktok_{info.video_id}.mp4", file, "video/mp4")
+            video = (f"video_{info.video_id}.mp4", file, "video/mp4")
             self._call("sendVideo", data=fields, files={"video": video})
 
     def pinned_message(self, chat_id: int) -> Optional[dict]:

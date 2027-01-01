@@ -1,7 +1,7 @@
 # Telegram bot
 
-Send the bot a TikTok link and it replies with the video, without the watermark. Only
-people you list can use it.
+Send the bot a TikTok or Facebook link and it replies with the video. TikTok videos come
+without the watermark. Only people you list can use it.
 
 ## Where to run it
 
@@ -142,6 +142,8 @@ Good to know:
   750 free hours Render gives each workspace a month. A second copy uses some too whenever it
   wakes up. If they run out, Render pauses all your free services until the next month.
 - Photo posts and videos over 50 MB aren't passed on, because no copy can send them.
+- Facebook videos skip the other hosted copies and go straight to your Mac. Facebook refuses
+  because a post needs a login, which is the same from every country.
 
 ### Other hosts
 
@@ -154,6 +156,9 @@ fair-use page lists "Scrapers" and "Proxies" under "Never fair use".
 ## Limits
 
 - Videos up to 50 MB, which is Telegram's limit for bots.
+- Facebook posts that need a login can't be downloaded. That includes private posts, many group
+  posts, and age-restricted videos.
+- The HD version of some Facebook videos uses a newer format that older phones may not play.
 - Photo posts and private videos can't be downloaded. Region-locked videos only work if the
   bot runs in a country where TikTok shows them.
 - The bot sends the format that plays on the most devices, which can be a lower

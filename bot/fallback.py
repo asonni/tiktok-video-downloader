@@ -18,6 +18,8 @@ from uuid import uuid4
 
 import httpx
 
+from downloader.utils import is_facebook_url
+
 logger = logging.getLogger(__name__)
 
 SECRET_HEADER = "X-Handover-Secret"
@@ -54,6 +56,10 @@ class OtherCopy:
 
     def deliver(self, job: Job) -> bool:
         """Ask the other copy to send the video. True if it did."""
+        if is_facebook_url(job.url):
+            # Facebook refuses for lack of a login, not because of the country, so
+            # waking another hosted copy would only cost time and free hours.
+            return False
         logger.info("Asking %s", self._address)
         give_up_at = self._clock() + WAKE_SECONDS
         while True:

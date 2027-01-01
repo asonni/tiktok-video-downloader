@@ -9,7 +9,7 @@ from rich.panel import Panel
 from rich.progress import BarColumn, DownloadColumn, Progress, TransferSpeedColumn
 from rich.table import Table
 
-from .scraper import TikTokScraper, TikTokScraperError, VideoInfo
+from .scraper import VideoScraper, ScraperError, VideoInfo
 
 
 console = Console()
@@ -22,14 +22,14 @@ console = Console()
 @click.option("--info", is_flag=True, help="Show video info without downloading")
 @click.option("--timeout", default=30.0, help="Request timeout in seconds", type=float)
 def main(url: str, output: str, filename: Optional[str], info: bool, timeout: float):
-    """Download TikTok videos without watermark.
+    """Download videos from TikTok, without the watermark, and from Facebook.
 
-    URL can be a full TikTok URL or a short link (vm.tiktok.com).
+    URL can be a full link, or a short one copied from the app.
     """
     # Without a handler, Python would print log messages across the progress bar.
     logging.getLogger("downloader").addHandler(logging.NullHandler())
     try:
-        with TikTokScraper(timeout=timeout) as scraper:
+        with VideoScraper(timeout=timeout) as scraper:
             if info:
                 with console.status("[bold blue]Fetching video info..."):
                     details = scraper.get_video_info(url)
@@ -61,7 +61,7 @@ def main(url: str, output: str, filename: Optional[str], info: bool, timeout: fl
                 title="Success"
             ))
 
-    except TikTokScraperError as e:
+    except ScraperError as e:
         console.print(f"[bold red]Error:[/bold red] {escape(str(e))}")
         sys.exit(1)
     except KeyboardInterrupt:
@@ -84,7 +84,8 @@ def _info_table(info: VideoInfo) -> Table:
     table.add_row("Author", escape(info.author))
     table.add_row("Description", escape(description))
     table.add_row("Duration", f"{info.duration}s")
-    table.add_row("Resolution", f"{info.width}x{info.height}")
+    size = f"{info.width}x{info.height}" if info.width and info.height else "unknown"
+    table.add_row("Resolution", size)
     table.add_row("URL", escape(info.video_url[:80] + "..."))
     return table
 

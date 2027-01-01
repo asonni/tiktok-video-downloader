@@ -9,7 +9,7 @@ import httpx
 import pytest
 from yt_dlp.extractor import tiktok
 
-from downloader.scraper import TikTokScraper, TikTokScraperError, VideoTooLargeError
+from downloader.scraper import VideoScraper, ScraperError, VideoTooLargeError
 from tests.fakes import H264, HEVC, STUB, http_client, mp4
 
 URL = "https://www.tiktok.com/@user/video/123"
@@ -63,7 +63,7 @@ def post(server, monkeypatch):
 
 
 def make(routes=None):
-    return TikTokScraper(client=http_client(routes or {}))
+    return VideoScraper(client=http_client(routes or {}))
 
 
 def test_downloads_the_chosen_version(post, tmp_path):
@@ -115,7 +115,7 @@ def test_unresolved_short_link_cannot_lead_anywhere_but_a_video(
         lambda self, url: profiles.append(url) or self.playlist_result([]),
     )
     scraper = make({SHORT: httpx.Response(403), **BACKUP_DOWN})
-    with pytest.raises(TikTokScraperError):
+    with pytest.raises(ScraperError):
         scraper.download(SHORT, tmp_path)
     assert server.requests == []
     assert profiles == []
@@ -129,7 +129,7 @@ def test_errors_have_no_colour_codes(monkeypatch, tmp_path):
     monkeypatch.setattr(
         sys.modules["yt_dlp.YoutubeDL"], "supports_terminal_sequences", lambda stream: True
     )
-    with pytest.raises(TikTokScraperError) as failure:
+    with pytest.raises(ScraperError) as failure:
         make(BACKUP_DOWN).download(URL, tmp_path)
     assert "\x1b" not in str(failure.value)
     assert "ERROR" not in str(failure.value)

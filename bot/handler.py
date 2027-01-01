@@ -8,15 +8,16 @@ from typing import Callable, Sequence
 from downloader.scraper import (
     FinalError,
     InvalidLinkError,
+    LoginNeededError,
     PhotoPostError,
     RegionLockedError,
-    TikTokScraper,
-    TikTokScraperError,
+    VideoScraper,
+    ScraperError,
     TimeLimitError,
     VideoInfo,
     VideoTooLargeError,
 )
-from downloader.utils import find_tiktok_url
+from downloader.utils import find_video_url
 
 from .config import Settings
 from .fallback import Job
@@ -32,8 +33,9 @@ CAPTION_UNITS = 1024  # Telegram counts UTF-16 units, so an emoji is two.
 REMEMBERED_UPDATES = 1000
 
 HELP = (
-    "Send me a TikTok video link and I'll reply with the video, without the watermark.\n\n"
-    "In TikTok, tap Share, then Copy link, and paste it here."
+    "Send me a TikTok or Facebook video link and I'll reply with the video. "
+    "TikTok videos come without the watermark.\n\n"
+    "In the app, tap Share, then Copy link, and paste it here."
 )
 OWNER_HELP = (
     "\n\nYou can also manage who uses this bot:\n"
@@ -49,13 +51,18 @@ UNCONFIRMED = "Telegram is slow to confirm your video. It may still arrive, so g
 UNEXPECTED = "Something went wrong on my side. Please try again."
 
 
-def explain(error: TikTokScraperError) -> str:
+def explain(error: ScraperError) -> str:
     if isinstance(error, InvalidLinkError):
         return "That link has expired or doesn't lead to a video. Try copying it again."
     if isinstance(error, PhotoPostError):
         return "That's a photo post. I can only download videos."
     if isinstance(error, VideoTooLargeError):
         return "That video is over the 50 MB Telegram allows bots to send."
+    if isinstance(error, LoginNeededError):
+        return (
+            "Facebook doesn't show me a video there. The post may be private, from a group, "
+            "age-restricted, or have no video."
+        )
     if isinstance(error, RegionLockedError):
         return "TikTok only shows that video in some countries, and I'm not running in one of them."
     if isinstance(error, TimeLimitError):
@@ -75,7 +82,7 @@ class Bot:
         self,
         settings: Settings,
         telegram: TelegramClient,
-        make_scraper: Callable[[], TikTokScraper] = lambda: TikTokScraper(timeout=10),
+        make_scraper: Callable[[], VideoScraper] = lambda: VideoScraper(timeout=10),
         helpers: Sequence = (),
     ):
         self._settings = settings
@@ -118,7 +125,7 @@ class Bot:
         reply = self._people.command(text) if is_owner else None
         if reply:
             return reply
-        url = find_tiktok_url(text)
+        url = find_video_url(text)
         if url is None:
             return HELP + OWNER_HELP if is_owner else HELP
 
@@ -132,7 +139,7 @@ class Bot:
             except TelegramError as error:
                 logger.error("Video not sent: %s", error)
                 return UNSENT
-            except TikTokScraperError as error:
+            except ScraperError as error:
                 logger.warning("Download failed: %s", error)
                 if isinstance(error, FinalError) or not self._ask_helpers(job):
                     return explain(error)
@@ -144,7 +151,7 @@ class Bot:
             self._deliver(job, HELPER_DOWNLOAD_SECONDS)
         except TelegramTimeout as error:
             logger.warning("Video not confirmed: %s", error)  # It probably arrives.
-        except (TikTokScraperError, TelegramError) as error:
+        except (ScraperError, TelegramError) as error:
             logger.warning("Couldn't help: %s", error)
             return False
         except Exception:

@@ -2,7 +2,7 @@ import pytest
 
 from downloader.utils import (
     extract_video_id,
-    find_tiktok_url,
+    find_video_url,
     is_photo_url,
     sanitize_filename,
 )
@@ -21,21 +21,21 @@ from downloader.utils import (
     ],
 )
 def test_finds_every_supported_link_form(url):
-    assert find_tiktok_url(url) == url
+    assert find_video_url(url) == url
 
 
 def test_finds_link_inside_surrounding_text():
     text = "شاهد هذا 😂 https://vm.tiktok.com/abc123/ it's great"
-    assert find_tiktok_url(text) == "https://vm.tiktok.com/abc123/"
+    assert find_video_url(text) == "https://vm.tiktok.com/abc123/"
 
 
 def test_drops_tracking_parameters():
     url = "https://www.tiktok.com/@user/video/123?is_from_webapp=1&sender_device=pc"
-    assert find_tiktok_url(url) == "https://www.tiktok.com/@user/video/123"
+    assert find_video_url(url) == "https://www.tiktok.com/@user/video/123"
 
 
 def test_accepts_link_typed_without_https():
-    assert find_tiktok_url("vm.tiktok.com/abc123") == "https://vm.tiktok.com/abc123"
+    assert find_video_url("vm.tiktok.com/abc123") == "https://vm.tiktok.com/abc123"
 
 
 @pytest.mark.parametrize(
@@ -52,7 +52,7 @@ def test_accepts_link_typed_without_https():
     ],
 )
 def test_ignores_everything_else(text):
-    assert find_tiktok_url(text) is None
+    assert find_video_url(text) is None
 
 
 def test_extract_video_id():

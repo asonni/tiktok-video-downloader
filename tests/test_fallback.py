@@ -10,7 +10,7 @@ from bot.config import Settings, SettingsError
 from bot.fallback import WORK_SECONDS, HelpLine, Job, OtherCopy, WaitingRoom, WrongTokenError, help_out
 from bot.handler import Bot
 from bot.telegram import TelegramClient
-from downloader.scraper import TikTokScraper
+from downloader.scraper import VideoScraper
 from tests.fakes import AUDIO, fake_ydl, http_client
 from tests.test_bot import BACKUP_DOWN, OWNER, SETTINGS, TOKEN, URL, FakeTelegramServer, message
 
@@ -40,7 +40,7 @@ def server():
 def make_bot(server):
     def make(ydl=None, helpers=()):
         telegram = TelegramClient(TOKEN, httpx.Client(transport=httpx.MockTransport(server)))
-        scraper = lambda: TikTokScraper(  # noqa: E731
+        scraper = lambda: VideoScraper(  # noqa: E731
             client=http_client(BACKUP_DOWN), ydl_class=ydl or fake_ydl()
         )
         return Bot(SETTINGS, telegram, scraper, helpers)
@@ -97,7 +97,7 @@ def test_a_helping_copy_gets_longer_than_the_first_one(server):
     # Telegram isn't waiting for it, and a home connection can be slow.
     limits = []
 
-    class Scraper(TikTokScraper):
+    class Scraper(VideoScraper):
         def download(self, url, output_dir, **options):
             limits.append(options["time_limit"])
             return super().download(url, output_dir, **options)
