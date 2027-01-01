@@ -26,6 +26,8 @@ class TelegramTimeout(TelegramError):
 class TelegramClient:
     def __init__(self, token: str, client: Optional[httpx.Client] = None):
         self._base = f"https://api.telegram.org/bot{token}"
+        bot_id = token.split(":")[0]
+        self.bot_id = int(bot_id) if bot_id.isdecimal() else None
         self._client = client or httpx.Client(timeout=httpx.Timeout(60, connect=10))
 
     def send_message(self, chat_id: int, text: str, reply_to: Optional[int] = None) -> None:
@@ -50,6 +52,29 @@ class TelegramClient:
         with open(path, "rb") as file:
             video = (f"tiktok_{info.video_id}.mp4", file, "video/mp4")
             self._call("sendVideo", data=fields, files={"video": video})
+
+    def pinned_message(self, chat_id: int) -> Optional[dict]:
+        """The newest pinned message in the chat."""
+        return self._call("getChat", json={"chat_id": chat_id}).get("pinned_message")
+
+    def pin_new_message(self, chat_id: int, text: str) -> int:
+        sent = self._call("sendMessage", json={"chat_id": chat_id, "text": text})["message_id"]
+        try:
+            self._call(
+                "pinChatMessage",
+                json={"chat_id": chat_id, "message_id": sent, "disable_notification": True},
+            )
+        except TelegramError:
+            self.remove_message(chat_id, sent)
+            raise
+        return sent
+
+    def remove_message(self, chat_id: int, message_id: int) -> None:
+        message = {"chat_id": chat_id, "message_id": message_id}
+        try:
+            self._call("deleteMessage", json=message)
+        except TelegramError:  # Telegram only deletes messages from the last two days.
+            self._call("unpinChatMessage", json=message)
 
     def set_webhook(self, url: str, secret: str) -> None:
         self._call(

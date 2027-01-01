@@ -114,7 +114,7 @@ Start it now and at every login. Replace `123456789` with your Telegram ID, or u
 .venv/bin/python -m bot.mac install --allow 123456789
 ```
 
-To allow several people, separate their IDs with commas: `--allow 123456789,987654321`.
+To let other people in, see [Let other people in](#let-other-people-in).
 
 See what it has been doing, including every video it sent:
 
@@ -137,6 +137,18 @@ Connect Telegram to it. Use the exact address Render shows, because a similar on
 ```bash
 .venv/bin/python -m bot.set_webhook https://your-bot-address.onrender.com
 ```
+
+### Let other people in
+
+Send these to the bot from your own chat. Only you, the first ID in `ALLOWED_USER_IDS` or `--allow`, can use them:
+
+| Send | What it does |
+|---|---|
+| `/people` | Shows everyone who has access |
+| `/add 123456789 Ahmed` | Gives someone access, with a name for you to remember them by |
+| `/remove Ahmed` | Takes it away. An ID works too. |
+
+To get someone's ID, ask them to message the bot: it replies with it. The bot keeps the list in a pinned message in your chat. Keep it pinned, or the people you added lose access at the next restart.
 
 ### Let them work together
 
@@ -257,7 +269,8 @@ tiktok-video-downloader/
 │   └── utils.py            # Links and file names
 ├── bot/
 │   ├── app.py              # Web app that receives Telegram's messages
-│   ├── handler.py          # Who may use the bot and what it replies
+│   ├── handler.py          # What the bot replies
+│   ├── people.py           # Who may use the bot
 │   ├── telegram.py         # Calls to Telegram
 │   ├── fallback.py         # Lets one copy of the bot ask another for help
 │   ├── polling.py          # Collects messages without a public address

@@ -2,7 +2,7 @@ import hashlib
 import hmac
 import re
 from dataclasses import dataclass, field
-from typing import Mapping
+from typing import Mapping, Optional
 
 
 class SettingsError(Exception):
@@ -15,6 +15,7 @@ class Settings:
     allowed_user_ids: frozenset
     fallback_url: str = ""  # Another copy to ask when this one can't get a video.
     copy_name: str = ""  # Shown under each video this copy sends.
+    owner_id: Optional[int] = None  # Manages who may use the bot. The first ID listed.
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "Settings":
@@ -30,7 +31,8 @@ class Settings:
         if fallback_url and not fallback_url.startswith("https://"):
             raise SettingsError("FALLBACK_URL must start with https://")
         copy_name = env.get("COPY_NAME", "").strip()
-        return cls(token, frozenset(int(part) for part in ids), fallback_url, copy_name)
+        owner_id = int(ids[0]) if ids else None
+        return cls(token, frozenset(map(int, ids)), fallback_url, copy_name, owner_id)
 
     @property
     def webhook_secret(self) -> str:

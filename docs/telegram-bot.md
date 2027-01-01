@@ -51,7 +51,7 @@ Never commit them or paste them into a chat.
 | Name | Value |
 |---|---|
 | `TELEGRAM_BOT_TOKEN` | The token @BotFather gives you. Store it as a secret. |
-| `ALLOWED_USER_IDS` | Telegram user IDs, separated by commas. Empty means nobody. |
+| `ALLOWED_USER_IDS` | Your own Telegram ID. The first ID is the owner. Empty means nobody. |
 | `COPY_NAME` | Optional. Shown under each video as "Sent by: …", such as `US`. |
 
 ## Go live on Render
@@ -81,7 +81,25 @@ Never commit them or paste them into a chat.
 6. Send your bot any message. It replies with your Telegram ID.
 7. In Render, put that ID in `ALLOWED_USER_IDS`, save, and send the bot a TikTok link.
 
-To let someone else in, ask them to message the bot and send you the ID it shows them.
+## Let other people in
+
+Only the owner can do this, from their own chat with the bot. The owner is the first ID in
+`ALLOWED_USER_IDS`.
+
+| Send | What it does |
+|---|---|
+| `/people` | Shows everyone who has access |
+| `/add 123456789 Ahmed` | Gives someone access. The name is only for you. |
+| `/remove Ahmed` | Takes it away. An ID works too. |
+
+To get someone's ID, ask them to message the bot. It replies with their ID.
+
+The list is kept in a pinned message in your chat with the bot, so it survives restarts. Keep it
+pinned: if you unpin or delete it, the people you added lose access when the bot restarts. You
+always keep yours. If you pin something else on top, the bot moves the list up again, or asks you
+to unpin the other message.
+
+Other IDs in `ALLOWED_USER_IDS` also have access, but `/remove` can't take it away from them.
 
 ### Check that TikTok answers Render
 

@@ -20,6 +20,7 @@ from downloader.utils import find_tiktok_url
 
 from .config import Settings
 from .fallback import Job
+from .people import People
 from .telegram import TelegramClient, TelegramError, TelegramTimeout
 
 logger = logging.getLogger(__name__)
@@ -33,6 +34,10 @@ REMEMBERED_UPDATES = 1000
 HELP = (
     "Send me a TikTok video link and I'll reply with the video, without the watermark.\n\n"
     "In TikTok, tap Share, then Copy link, and paste it here."
+)
+OWNER_HELP = (
+    "\n\nYou can also manage who uses this bot:\n"
+    "/people shows everyone\n/add gives someone access\n/remove takes it away"
 )
 PRIVATE = "This is a private bot. To get access, send its owner your Telegram ID: {user_id}"
 FAILED = (
@@ -74,6 +79,7 @@ class Bot:
         helpers: Sequence = (),
     ):
         self._settings = settings
+        self._people = People(settings, telegram)
         self._telegram = telegram
         self._make_scraper = make_scraper
         self._helpers = helpers  # Asked in this order when a download fails.
@@ -102,12 +108,19 @@ class Bot:
 
     def _answer(self, user_id, chat_id, message_id, message):
         """Do what was asked. Returns the text to reply with, if any."""
-        if user_id not in self._settings.allowed_user_ids:
+        is_owner = self._people.is_owner(user_id)
+        if "pinned_message" in message:  # A notice that something was pinned.
+            return self._people.message_was_pinned(message["pinned_message"]) if is_owner else None
+        if not self._people.may_use_bot(user_id):
             return PRIVATE.format(user_id=user_id)
 
-        url = find_tiktok_url(message.get("text") or message.get("caption") or "")
+        text = message.get("text") or message.get("caption") or ""
+        reply = self._people.command(text) if is_owner else None
+        if reply:
+            return reply
+        url = find_tiktok_url(text)
         if url is None:
-            return HELP
+            return HELP + OWNER_HELP if is_owner else HELP
 
         job = Job(url, chat_id, message_id)
         with self._uploading(chat_id):
